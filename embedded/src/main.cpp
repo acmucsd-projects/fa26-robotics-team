@@ -35,7 +35,8 @@ struct PID {
 
 PID tiltPid{0.5f, 4.0f, 0.0f};     // NEW: kp, ki, kd: starting values, tune on the real head
 constexpr float TILT_SIGN = 1.0f;  // NEW: flip to -1 if tilt corrects the wrong way
-float tiltCorrDeg = 0;             // NEW: latest PID correction
+float tiltCorrDeg = 0;
+float panCorrDeg = 0;              // NEW: latest PID correction
 float panCmdDeg = 0;               // NEW: the command for the servos, inside the limits
 float tiltCmdDeg = 0;
 
@@ -95,16 +96,17 @@ void loop() {
   filter.update(r, (now - last) / 1e6f);
   last = now;
 
-  // NEW: every 10 ms, the PID compares wanted tilt with the filter's tilt,
+  // every 10 ms, the PID compares wanted tilt with the filter's tilt,
   // adds the fix, keeps it inside the limits and moves both servos.
   static uint32_t lastPidUs = micros();
   float pidDt = (now - lastPidUs) / 1e6f;   // seconds since the last PID update
   if (pidDt >= 0.01f) {                     // 10 ms = 100 times a second
     lastPidUs = now;
-    if (pidDt < 0.1f) {                     // skip long gaps (e.g. after a Wi-Fi reconnect)
+    if (pidDt < 0.1f) {           
+      panCorrDeg = PAN_SIGN * panPid.computePID(filter.pan, panTargetDeg, pidDt);
       tiltCorrDeg = TILT_SIGN * tiltPid.computePID(filter.tilt, tiltTargetDeg, pidDt);
     }
-    panCmdDeg = constrain(panTargetDeg, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);
+    panCmdDeg = constrain(panTargetDeg+panCorrDeg, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);
     tiltCmdDeg = constrain(tiltTargetDeg + tiltCorrDeg, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
     MovePos(panCmdDeg, tiltCmdDeg);
   }
