@@ -32,12 +32,15 @@ struct PID {
     return kp * error + ki * ierror + kd * derror;
   }
 };
+PID panPid{0.5f, 0.0f, 0.0f};      // start with Ki = 0 and Kd = 0 for the first test
+constexpr float PAN_SIGN = 1.0f;
+float panCorrDeg = 0;              // latest PID correction
 
-PID tiltPid{0.5f, 4.0f, 0.0f};     // NEW: kp, ki, kd: starting values, tune on the real head
-constexpr float TILT_SIGN = 1.0f;  // NEW: flip to -1 if tilt corrects the wrong way
+PID tiltPid{0.5f, 4.0f, 0.0f};     //  kp, ki, kd: starting values, tune on the real head
+constexpr float TILT_SIGN = 1.0f;  //  flip to -1 if tilt corrects the wrong way
 float tiltCorrDeg = 0;
-float panCorrDeg = 0;              // NEW: latest PID correction
-float panCmdDeg = 0;               // NEW: the command for the servos, inside the limits
+float panCorrDeg = 0;              //  latest PID correction
+float panCmdDeg = 0;               // the command for the servos, inside the limits
 float tiltCmdDeg = 0;
 
 void setup() {
