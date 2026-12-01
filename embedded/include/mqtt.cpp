@@ -1,21 +1,57 @@
-#include "mqtt.hpp"
-#include <Arduino.h>
-#include <math.h>
+#include <PubSubClient.h>
+#include <WiFi.h>
 
-// Pretends to be the MQTT client: ~30 offsets/s, slow sweep, 2 s dropout
-// every 10 s so the lost-offset path gets exercised.
-bool pollOffset(Offset &out) {
-  static uint32_t last = 0;
-  uint32_t now = millis();
-  if (now - last < 33)
-    return false;
-  last = now;
+// Wi-Fi (hotspot) credentials
+constexpr const char *userName = Username;
+constexpr const char *passWord = Password;
 
-  float t = now / 1000.0f;
-  if (fmodf(t, 10.0f) > 8.0f)
-    return false;
+// EMQX Public Broker settings
+constexpr const char *mqtt_server = "broker.emqx.io";
+constexpr int mqtt_port = 1883;
+constexpr const char *subscribe_topic = "gimbal/commands";
+WiFiClient espClient;
+PubSubClient client(espClient);
 
-  out.x = 0.5f * sinf(t * 0.8f);
-  out.y = 0.3f * sinf(t * 0.5f);
-  return true;
+void callback(char *topic, byte *payload, unsigned int length) {
+  Serial.print("message received [");
+  Serial.print(topic);
+  Serial.print("]:");
+  Serial.write(payload, length);
+  Serial.println();
+}
+
+// Wifi Setup
+void setup_wifi() {
+  Serial.print("connecting it brochacho");
+
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_STA);
+
+  WiFi.begin(userName, passWord);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500); // Makes sure it doesn't spam "." rapidly
+    Serial.print(".");
+  }
+
+  Serial.println("\nwifi is connected dude");
+  Serial.print("this is the ip dude:");
+  Serial.println(WiFi.localIP());
+}
+
+void reconnect() {
+  while (!client.connected()) {
+    Serial.print("Connecting to EMQX...");
+    String clientId = "ESP32S3-" + String(random(0xffff), HEX);
+
+    if (client.connect(clientId.c_str())) {
+      Serial.println("connected");
+      client.subscribe(subscribe_topic);
+    } else {
+      Serial.print("failed, rc=");
+      Serial.print(client.state());
+      Serial.println(" retrying in 5s");
+      delay(5000);
+    }
+  }
 }

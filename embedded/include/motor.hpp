@@ -1,5 +1,12 @@
-#pragma once
+#include <Arduino.h>
+#include <Wire.h>
+#include "SCServo.h"
 
-// Servo driver. main.cpp calls motorsBegin() once from setup().
-void motorsBegin();
+// motor.hpp
+#pragma once
+#include <array>
+
+
+
 void MovePos(int id, int position);
+
