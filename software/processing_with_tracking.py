@@ -7,6 +7,7 @@ import urllib.request
 from pathlib import Path
 
 import cv2
+import numpy as np
 import mediapipe as mp
 import paho.mqtt.client as mqtt
 from mediapipe.tasks import python
@@ -41,40 +42,63 @@ TOPIC = 'gimbal/commands'
 
 # Load RF-DETR once instead of reloading it for every frame
 model = RFDETR.from_checkpoint(str(MODEL_PATH))
-client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-client.connect(BROKER, PORT, keepalive=60)
-client.loop_start()
+SETTLE_WINDOW_S = 0.15
+MAX_FRAME_AGE_S = 0.30
+CORRECTION_GAIN = 0.5
+DEADBAND_DEG = 0.75
+MAX_STEP_DEG = 5.0
 
-# # future iterations using 2D inverse kinematics will be send over the form f'angle for bottom motor, angle for top motor'
-# def send(center, width, height):
-#     if center[0] != width//2 and center[1] != height//2:
-#         if center[0] < width//2 and center[1] < height//2:
-#             client.publish(TOPIC, f'up,left', qos=1)
-#             print(f"Move Gimbal Up Left: {center[0]},{center[1]}")
 
-#         elif center[0] > width//2 and center[1] > height//2:
-#             client.publish(TOPIC, f'down,right', qos=1)
-#             print(f"Move Gimbal Down Right: {center[0]},{center[1]}")
+# Open-loop response assumptions. Adjust from measured camera motion.
+COMMAND_START_DELAY_S = 0.010
+COMMAND_TRAVEL_S = 0.140
 
-#         elif center[0] < width//2 and center[1] > height//2:
-#             client.publish(TOPIC, f'down,left', qos=1)
-#             print(f"Move Gimbal Down Left: {center[0]},{center[1]}")
 
-#         elif center[0] > width//2 and center[1] < height//2:
-#             client.publish(TOPIC, f'up,right', qos=1)
-#             print(f"Move Gimbal Up Right: {center[0]},{center[1]}")
+class CommandHistory:
+    def __init__(self):
+        self.commands = []
 
-#     # # Send the target center without waiting for the MQTT acknowledgment
-#     # info = client.publish(TOPIC, f'{center[0]},{center[1]}', qos=1)
-#     # # info.wait_for_publish()
-#     # print(f'Sent center point: {center[0]},{center[1]}')
+    def record(self, sent_at, yaw, pitch):
+        self.commands.append((sent_at, yaw, pitch))
 
-def send_kin(center, width, height):
-    # Wire order is bottom motor (yaw), then top motor (pitch).
-    # Values are camera-relative corrections in degrees, positive right and up.
-    yaw_deg, pitch_deg = kinematics.angles_for_pixel(center, width, height)
-    client.publish(TOPIC, f'{yaw_deg:.3f},{pitch_deg:.3f}', qos=1)
-    print(f"[PROCESSING] yaw_angle: {yaw_deg}, pitch_deg: {pitch_deg}")
+    def displacement(self, start, end):
+        # Only the fraction executed between the two captures matters.
+        def fraction(t, sent):
+            return min(1.0, max(0.0, (t - sent - COMMAND_START_DELAY_S) / COMMAND_TRAVEL_S))
+
+        delta = np.zeros(2)
+        for sent, yaw, pitch in self.commands:
+            weight = fraction(end, sent) - fraction(start, sent)
+            delta += np.array((yaw, pitch)) * weight
+        return delta
+
+    def prune(self, now):
+        cutoff = now - MAX_OCCLUSION_S - COMMAND_START_DELAY_S - COMMAND_TRAVEL_S
+        self.commands = [cmd for cmd in self.commands if cmd[0] >= cutoff]
+
+
+def send_kin(client, center, width, height, captured_at, settle_until, history):
+    if captured_at <= settle_until or time.monotonic() - captured_at > MAX_FRAME_AGE_S:
+        return settle_until
+    if not client.is_connected():
+        return settle_until
+
+    def adjustment(error):
+        if abs(error) <= DEADBAND_DEG:
+            return 0.0
+        return max(-MAX_STEP_DEG, min(MAX_STEP_DEG, CORRECTION_GAIN * error))
+
+    yaw, pitch = map(adjustment, kinematics.angles_for_pixel(center, width, height))
+    if yaw or pitch:
+        payload = f'{yaw:.3f},{pitch:.3f}'
+        print(f'[PROCESSING] Sending gimbal command: {payload}')
+        result = client.publish(TOPIC, payload, qos=0, retain=False)
+        if result.rc == mqtt.MQTT_ERR_SUCCESS:
+            sent_at = time.monotonic()
+            history.record(sent_at, round(yaw, 3), round(pitch, 3))
+            return sent_at + SETTLE_WINDOW_S
+    return settle_until
+
 
 def is_open_raised_hand(lm):
     # Check that all four fingers are extended upward
@@ -136,74 +160,65 @@ def box_center(box):
     return round((float(x1 + x2) / 2)), round(-h*0.25 + float(y1 + y2) / 2)
 
 
-def closest_box_to_center(boxes, center):
-    closest = None
-    closest_distance = math.inf
-    for box in boxes:
-        x1, y1, x2, y2 = box
-        if x2 <= x1 or y2 <= y1:
-            continue
-        distance = math.dist(center, box_center(box))
-        if distance <= REACQUIRE_RADIUS_PX and distance < closest_distance:
-            closest = box
-            closest_distance = distance
-    return closest
-
-
 class TargetMotion:
     def __init__(self):
         self.last_box = None
         self.last_seen_at = None
         self.velocity = None
 
-    def observe(self, box, captured_at):
-        if self.last_box is not None:
-            dt = captured_at - self.last_seen_at
-            if dt <= 0:
-                return
+        self.pending = None
 
-            if dt <= MAX_VELOCITY_SAMPLE_GAP_S:
-                previous = box_center(self.last_box)
-                current = box_center(box)
-                measured = tuple((new - old) / dt for old, new in zip(previous, current))
-                if self.velocity is None:
-                    self.velocity = measured
-                else:
-                    self.velocity = tuple(
-                        0.6 * old + 0.4 * new
-                        for old, new in zip(self.velocity, measured)
-                    )
-            else:
-                self.velocity = None
-
+    def observe(self, box, captured_at, history, width, height, recovered=False):
+        angle = np.array(kinematics.angles_for_pixel(box_center(box), width, height))
+        dt = 0 if self.last_seen_at is None else captured_at - self.last_seen_at
+        if not recovered and 0 < dt <= MAX_VELOCITY_SAMPLE_GAP_S:
+            turn = history.displacement(self.last_seen_at, captured_at)
+            sample = (angle - self.angle + turn) / dt
+            self.velocity = sample if self.velocity is None else .6*self.velocity + .4*sample
+        else:
+            self.velocity = None
+        self.angle = angle
         self.last_box = tuple(map(float, box))
         self.last_seen_at = captured_at
+        self.pending = None
 
-    def predict(self, captured_at):
-        elapsed = captured_at - self.last_seen_at
-        vx, vy = self.velocity or (0.0, 0.0)
-        dx, dy = vx * elapsed, vy * elapsed
-        x1, y1, x2, y2 = self.last_box
-        return x1 + dx, y1 + dy, x2 + dx, y2 + dy
+    def predict(self, captured_at, history, width, height):
+        # Local yaw/pitch approximation for small relative corrections.
+        angle = self.angle - history.displacement(self.last_seen_at, captured_at)
+        if self.velocity is not None:
+            angle += self.velocity * (captured_at - self.last_seen_at)
+        if np.max(np.abs(angle)) >= 85:
+            return None
+        yaw, pitch = np.radians(angle)
+        fx = width / (2 * kinematics.horizontal_half_fov_tan)
+        ty = kinematics.vertical_half_fov_tan
+        fy = fx if ty is None else height / (2 * ty)
+        x = width/2 + fx * math.tan(yaw)
+        y = height/2 - fy * math.tan(pitch) / math.cos(yaw)
+        dx, dy = np.subtract((x,y), box_center(self.last_box))
+        return np.array(self.last_box) + (dx,dy,dx,dy)
 
-    def match(self, boxes, predicted_box, elapsed):
-        predicted_center = box_center(predicted_box)
-        predicted_height = predicted_box[3] - predicted_box[1]
-        radius = min(150.0, 45.0 + 75.0 * elapsed)
+    def select(self, boxes, anchor, radius, confirm=False):
         candidates = []
         for box in boxes:
-            distance = math.dist(predicted_center, box_center(box))
-            height_ratio = float(box[3] - box[1]) / predicted_height
-            if distance <= radius and 0.5 <= height_ratio <= 2.0:
-                score = distance + 30.0 * abs(math.log(height_ratio))
-                candidates.append((score, box))
-
-        candidates.sort(key=lambda candidate: candidate[0])
-        if not candidates:
+            distance = math.dist(box_center(box), box_center(anchor))
+            if distance > radius:
+                continue
+            ratio = (box[3]-box[1]) / (anchor[3]-anchor[1])
+            if not .65 <= ratio <= 1.55:
+                continue
+            candidates.append((distance, box))
+        candidates.sort(key=lambda pair: pair[0])
+        if not candidates or (len(candidates)>1 and candidates[1][0]-candidates[0][0]<15):
+            self.pending = None
             return None
-        if len(candidates) > 1 and candidates[1][0] - candidates[0][0] < 12:
+        box = candidates[0][1]
+        center = box_center(box)
+        previous = self.pending
+        self.pending = center
+        if confirm and (previous is None or math.dist(previous, center)>35):
             return None
-        return candidates[0][1]
+        return box
 
 
 def open_hand_landmarker():
@@ -223,20 +238,28 @@ def open_hand_landmarker():
 def threadTarget(global_state):
     motion = None
     recovering = False
-    lost_target_center = None
+    history = CommandHistory()
     hands = None
     last_timestamp = -1
+    settle_until = -math.inf
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    client.connect_async(BROKER, PORT, keepalive=60)
+    client.loop_start()
 
     try:        
         while global_state.running or not global_state.input_stack.empty():
             try:
                 packet = global_state.input_stack.get(timeout=0.1)
+                global_state.input_stack.task_done()
             except queue.Empty:
                 continue
 
             try:
                 while True:
-                    packet = global_state.input_stack.get_nowait()
+                    candidate = global_state.input_stack.get_nowait()
+                    if candidate[0] > packet[0]:
+                        packet = candidate
+                    global_state.input_stack.task_done()
             except queue.Empty:
                 pass
 
@@ -249,20 +272,22 @@ def threadTarget(global_state):
             height, width = frame.shape[:2]
             elapsed = 0.0 if motion is None else captured_at - motion.last_seen_at
 
-            if motion is not None and elapsed >= MAX_OCCLUSION_S:
-                # Anchor long-gap recovery to the last detection, before extrapolation.
-                lost_target_center = box_center(motion.last_box)
-                motion = None
-                print('[PROCESSING] Target lost. Searching near the last known center.')
+            history.prune(captured_at)
+            expired = motion is not None and elapsed >= MAX_OCCLUSION_S
+            predicted_box = (motion.predict(captured_at, history, width, height)
+                             if motion is not None and recovering and not expired else None)
 
             input_frame = frame
             rx = ry = 0
             roi = None
             can_crop = width >= ROI_W and height >= ROI_H
             if motion is not None and elapsed < FULL_FRAME_AFTER_S and can_crop:
-                roi = make_roi(motion.last_box, width, height)
-                rx, ry, rw, rh = roi
-                input_frame = frame[ry:ry + rh, rx:rx + rw]
+                # Visible tracking anchors the crop to the previous raw detection.
+                crop_box = predicted_box if recovering else motion.last_box
+                if crop_box is not None:
+                    roi = make_roi(crop_box, width, height)
+                    rx, ry, rw, rh = roi
+                    input_frame = frame[ry:ry + rh, rx:rx + rw]
 
             detections = model.predict(input_frame, threshold=DETECTION_THRESHOLD)
             detections = detections[detections.class_id == PERSON_CLASS_ID]
@@ -271,24 +296,17 @@ def threadTarget(global_state):
                 detections.xyxy[:, [1, 3]] += ry
 
             detected_box = None
-            predicted_box = None
+            was_recovering = recovering
             if motion is not None:
-                if recovering or elapsed >= FULL_FRAME_AFTER_S:
-                    predicted_box = motion.predict(captured_at)
-                    detected_box = motion.match(detections.xyxy, predicted_box, elapsed)
+                if recovering or expired:
+                    anchor = motion.last_box if predicted_box is None else predicted_box
+                    turn = history.displacement(motion.last_seen_at, captured_at)
+                    radius = 100 if expired else min(75, 40 + 20*elapsed + 4*np.linalg.norm(turn))
+                    detected_box = motion.select(detections.xyxy, anchor, radius, confirm=True)
                 else:
-                    # Select fresh coordinates near the last observed position.
-                    detected_box = closest_box_to_center(
-                        detections.xyxy, box_center(motion.last_box)
-                    )
+                    detected_box = motion.select(detections.xyxy, motion.last_box,
+                                                 REACQUIRE_RADIUS_PX)
                 recovering = detected_box is None
-            elif lost_target_center is not None:
-                detected_box = closest_box_to_center(detections.xyxy, lost_target_center)
-                if detected_box is not None:
-                    motion = TargetMotion()
-                    recovering = False
-                    lost_target_center = None
-                    print('[PROCESSING] Target reacquired near the last known center.')
             else:
                 if hands is None:
                     hands = open_hand_landmarker()
@@ -318,23 +336,25 @@ def threadTarget(global_state):
                         break
 
             if detected_box is not None:
-                motion.observe(detected_box, captured_at)
+                motion.observe(detected_box, captured_at, history, width, height, recovered=was_recovering)
                 center = box_center(detected_box)
                 global_state.center_point = center
-                send_kin(center, width, height)
+                if len(packet) == 3:
+                    settle_until = send_kin(client, center, width, height, captured_at, settle_until, history)
                 if can_crop:
                     roi = make_roi(detected_box, width, height)
             else:
                 global_state.center_point = None
 
             if detected_box is None and motion is not None:
-                if predicted_box is None:
-                    predicted_box = motion.predict(captured_at)
-                x1, y1, x2, y2 = map(round, predicted_box)
-                cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 0, 255), 2)
-                cv2.circle(frame, box_center(predicted_box), 5, (255, 0, 0), -1)
-                cv2.putText(frame, 'PREDICTED', (max(0, x1), max(15, y1 - 8)),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
+                if predicted_box is None and not was_recovering and not expired:
+                    predicted_box = motion.predict(captured_at, history, width, height)
+                if predicted_box is not None:
+                    x1, y1, x2, y2 = map(round, predicted_box)
+                    cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 0, 255), 2)
+                    cv2.circle(frame, box_center(predicted_box), 5, (255, 0, 0), -1)
+                    cv2.putText(frame, 'PREDICTED', (max(0, x1), max(15, y1 - 8)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
             else:
                 draw_detections(frame, detections, detected_box)
 
@@ -351,6 +371,8 @@ def threadTarget(global_state):
         global_state.running = False
 
     finally:
+        client.disconnect()
+        client.loop_stop()
         # Release MediaPipe resources and clear the shared target center
         if hands is not None:
             hands.close()

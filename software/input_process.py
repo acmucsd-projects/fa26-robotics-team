@@ -1,6 +1,7 @@
 import cv2
 import threading
 import queue
+import time
 from global_state import Global
 
 def put_latest(target_queue, item):
@@ -42,6 +43,8 @@ def threadTarget(global_state, recorder):
             if not ret:
                 break
 
+            captured_at = time.monotonic()
+
             # global_state.preview_stack.put((frame_number, frame.copy()))
 
             if frame_number % 1 == 0:
@@ -51,7 +54,7 @@ def threadTarget(global_state, recorder):
                     cv2.COLOR_BGR2RGB
                 )
 
-                global_state.input_stack.put((frame_number, frame_rgb))
+                put_latest(global_state.input_stack, (frame_number, captured_at, frame_rgb))
                     
                 
 
