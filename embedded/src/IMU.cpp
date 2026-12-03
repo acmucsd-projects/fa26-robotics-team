@@ -1,7 +1,6 @@
 #include "IMU.hpp"
 #include <Wire.h>
 
-=======
 Imu::Imu(Vec3 accelOffset, Vec3 accelScale)
     : accelOffset(accelOffset), accelScale(accelScale) {}
 
