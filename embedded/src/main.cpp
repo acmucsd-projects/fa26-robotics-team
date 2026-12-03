@@ -7,11 +7,11 @@
 Imu imu({31.57, -498.17, 91.18}, {1.0106, 1.0074, 0.9943});
 ComplementaryFilter filter;
 
-// Servo limits, in degrees from centre (match motor.cpp's MovePos)
+// Servo limits, in degrees from centre 
 constexpr float PAN_LIMIT_DEG = 90.0f;
 constexpr float TILT_LIMIT_DEG = 45.0f;
 
-// TARGET = where MQTT told us to go (latest message wins)
+// TARGET = where MQTT told us to go - latest message is processed/
 float panTargetDeg = 0;
 float tiltTargetDeg = 0;
 
@@ -70,7 +70,7 @@ void lockedCallback(char *topic, byte *payload, unsigned int length) {
   xSemaphoreGive(targetLock);
 }
 
-// LATENCY: all network work lives here, on core 0. If Wi-Fi drops and
+// If Wi-Fi drops and
 // reconnect() blocks, only this task waits; the gimbal keeps stabilising.
 void networkTask(void *) {
   for (;;) {
