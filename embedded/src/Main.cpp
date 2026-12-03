@@ -1,9 +1,9 @@
 #include "ComplimentaryFilter.hpp"
 #include "IMU.hpp"
-#include "mqtt.cpp"
+#include "MQTT.cpp"
 #include <Arduino.h>
 
-Imu imu({31.57, -498.17, 91.18}, {1.0106, 1.0074, 0.9943});
+Imu imu({4.5263, 5.8273, -3.0253}, {-7.7576, -510.4148, 91.7549}, {1.0080, -1.0080, 0.9991});
 ComplementaryFilter filter;
 
 // NEW: servo limits, in degrees from centre (match motor.cpp's MovePos)
@@ -61,8 +61,6 @@ void setup() {
     while (true) {
     }
   }
-  Serial.println("Calibrating gyro, keep the sensor still...");
-  imu.calibrateGyro();
   Serial.println("BMI160 ready");
 }
 
@@ -88,8 +86,9 @@ void loop() {
         constrain(targetPitch, -TILT_LIMIT_DEG, TILT_LIMIT_DEG); // NEW
   }
 
-  ImuReading r;
-  if (!imu.read(r)) {
+  Vec3f gyro;
+  Vec3f accel;
+  if (!imu.read(gyro, accel)) {
     Serial.println("read failed");
     // Wait for the next IMU sample (100 Hz) so a dead IMU doesn't flood serial.
     delay(10);
@@ -100,7 +99,7 @@ void loop() {
   // deg.
   static uint32_t last = micros();
   uint32_t now = micros();
-  filter.update(r, (now - last) / 1e6f);
+  filter.update(gyro, accel, (now - last) / 1e6f);
   last = now;
 
   // every 10 ms, the PID compares wanted tilt with the filter's tilt,

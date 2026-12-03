@@ -8,5 +8,4 @@ software/.venv/
 env/
 ENV/
 .DS_Store
-embedded/.pio/
-embedded/.vscode/
+.zed

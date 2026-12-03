@@ -1,8 +1,8 @@
+#include "Motor.hpp"
 #include <Arduino.h>
+#include <SCServo.h>
+#include <SMS_STS.h>
 #include <Wire.h>
-#include "SCServo.h"
-#include <vector>
-#include <motor.hpp>
 
 SMS_STS st;
 
@@ -19,29 +19,28 @@ const int SERVO2 = 2;
 const int SERVO_INVCENTER = 2438;
 const int MAX_CURR = 8;
 
-
 // id = 1 for yaw and 2 for pitch
 void MovePos(float yaw, float pitch) {
-	int position1;
-	int position2;
-	if (yaw > 90) {
-		position1 = 3024;
-	} else if (yaw < -90) {
-		position1 = 978;
-	} else {
-		position1 = 2048 + 1024*(float)(yaw/90);
-	}
+  int position1;
+  int position2;
+  if (yaw > 90) {
+    position1 = 3024;
+  } else if (yaw < -90) {
+    position1 = 978;
+  } else {
+    position1 = 2048 + 1024 * (float)(yaw / 90);
+  }
 
-	if (pitch > 45) {
-		position2 = 2949;
-	} else if (pitch < -45) {
-		position2 = 1925;
-	} else {
-		position2 = 2437 + 512*(float)(pitch/45);
-	}
-		
-	st.WritePosEx(1, position1, SPEED, 50);
-	st.WritePosEx(2, position2, SPEED, 50);
+  if (pitch > 45) {
+    position2 = 2949;
+  } else if (pitch < -45) {
+    position2 = 1925;
+  } else {
+    position2 = 2437 + 512 * (float)(pitch / 45);
+  }
+
+  st.WritePosEx(1, position1, SPEED, 50);
+  st.WritePosEx(2, position2, SPEED, 50);
 }
 
 // void setup() {
@@ -49,35 +48,33 @@ void MovePos(float yaw, float pitch) {
 // }
 
 void motorsBegin() {
-	Serial.begin(115200);
+  Serial.begin(115200);
 
-	Serial1.begin(1000000, SERIAL_8N1, SERVO_RX, SERVO_TX);
-	st.pSerial = &Serial1;
+  Serial1.begin(1000000, SERIAL_8N1, SERVO_RX, SERVO_TX);
+  st.pSerial = &Serial1;
 
-	Serial.println(st.ReadPos(SERVO1));
-	Serial.println(st.ReadPos(SERVO2));
+  Serial.println(st.ReadPos(SERVO1));
+  Serial.println(st.ReadPos(SERVO2));
 
-	// this for loop moves the gimbal as smoothly as a differentiable function brochacho
+  // this for loop moves the gimbal as smoothly as a differentiable function brochacho
 
-	for (int i = -100; i <= 100; i++){
-		MovePos(i*0.9, i*0.45);
-		delay(25);
-	}
-	MovePos(0, 0);
+  for (int i = -100; i <= 100; i++) {
+    MovePos(i * 0.9, i * 0.45);
+    delay(25);
+  }
+  MovePos(0, 0);
 
-	// servo takes time to do its stuff so we give it time
-	delay(1500);
-	Serial.println("Scanning bus");
+  // servo takes time to do its stuff so we give it time
+  delay(1500);
+  Serial.println("Scanning bus");
 
-	for(int id = 1; id <= 20; id++) {
-		if (st.Ping(id)==id) {
-			Serial.print("Found servo ID:");
-			Serial.println(id);
-		}
-	}
-
+  for (int id = 1; id <= 20; id++) {
+    if (st.Ping(id) == id) {
+      Serial.print("Found servo ID:");
+      Serial.println(id);
+    }
+  }
 }
-
 
 // void motorsbegin() {
 // 	// baud rate 115200

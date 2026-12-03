@@ -1,34 +1,43 @@
-// run this:
-//   pio run -e calibrate -t upload -t monitor
-// Point each axis up, then down. Gravity is exactly 1g, so the up/down
+// run: pio run -e calibrate -t upload -t monitor
+// Point each axis up, hold still, then down. Gravity is exactly 1g, so the up/down
 // readings tell us each axis's offset (middle) and scale (stretch).
-// At the end it prints an `Imu imu(...)` line to paste into main.cpp.
+// At the end it prints an initialization line to paste into Imu's constructor.
 
+#include "Array.hpp"
 #include "IMU.hpp"
+#include "Vector.hpp"
 #include <Arduino.h>
 
 Imu imu;
 
 // Repeats the prompt until something is typed in the serial monitor
 void waitForEnter(const char *prompt) {
-  while (Serial.available())
+  while (Serial.available()) {
     Serial.read();
+  }
+
   while (!Serial.available()) {
     Serial.println(prompt);
-    delay(2000); // During calibration, it stops "point _ up, then press enter"
+    delay(5000); // During calibration, it stops "Point _ up, hold still, then hit enter"
                  // printing rapidly thousands of times
   }
 }
 
-// Waits for the user, then averages the accel while the board sits still
-Vec3 measure(const char *prompt) {
+// Waits for the user, hold still, then averages the accel while the board sits still
+bool measure(const char *prompt, Vec3f &gyro, Vec3f &accel) {
   waitForEnter(prompt);
-  Serial.println("  measuring, keep it still...");
-  Vec3 gyro, accel;
-  imu.averageRaw(gyro, accel, 400);
-  Serial.println("  done");
-  return accel;
+  Serial.println("Measuring, hold still...");
+  if (!imu.avgRaw(gyro, accel)) {
+    return false;
+  };
+  Serial.println("Done");
+  return true;
 }
+
+struct AxisStep {
+  const char *prompt;
+  Vec3f *out;
+};
 
 void setup() {
   Serial.begin(115200);
@@ -36,27 +45,40 @@ void setup() {
     while (true) {
       Serial.println("BMI160 init failed");
       delay(1000); // prevents "BMI160 init failed" from printing rapidly
-                   // thousands of times
     }
   }
 
-  Vec3 xu = measure("point +X up, then press enter");
-  Vec3 xd = measure("point +X down, then press enter");
-  Vec3 yu = measure("point +Y up, then press enter");
-  Vec3 yd = measure("point +Y down, then press enter");
-  Vec3 zu = measure("point +Z up, then press enter");
-  Vec3 zd = measure("point +Z down, then press enter");
+  Vec3f gyroBias;
+  Vec3f gyro;
+  const Array<char, 3> axes{'X', 'Y', 'Z'};
+  const Array<char, 2> signs{'+', '-'};
+  Array<Array<Vec3f, 3>, 2> samples{}; // [0 = +, 1 = -][0 = X, 1 = Y, 2 = Z]
+  Array<char, 43> prompt{};
 
-  // Each axis reads +1g up and -1g down. Offset = middle of the two,
+  for (size_t axis{}; axis < axes.size(); ++axis) {
+    for (size_t sign{}; sign < signs.size(); ++sign) {
+      snprintf(prompt.data(), prompt.size(), "Point %c%c up, hold still, then hit enter",
+               signs[sign], axes[axis]);
+      if (!measure(prompt.data(), gyro, samples[sign][axis])) {
+        return;
+      }
+      gyroBias += gyro;
+    }
+  }
+
+  gyroBias /= 6.0F;
+
+  // Each axis reads +1g up and -1g down. Bias = middle of the two,
   // scale = what turns half the gap into exactly 1g
-  Vec3 up(xu.x, yu.y, zu.z);
-  Vec3 down(xd.x, yd.y, zd.z);
-  Vec3 offset = (up + down) / 2.0f;
-  Vec3 scale = Vec3(ACCEL_LSB_PER_G) / ((up - down) / 2.0f);
+  Vec3f positives{samples[0][0].x(), samples[0][1].y(), samples[0][2].z()};
+  Vec3f negatives{samples[1][0].x(), samples[1][1].y(), samples[1][2].z()};
+  Vec3f accelBias{(positives + negatives) / 2.0F};
+  Vec3f accelScale{ACCEL_LSB_PER_G * 2.0F / (positives - negatives)};
 
-  Serial.println("calibration done, paste this into main.cpp:");
-  Serial.printf("Imu imu({%.2f, %.2f, %.2f}, {%.4f, %.4f, %.4f});\n", offset.x,
-                offset.y, offset.z, scale.x, scale.y, scale.z);
+  Serial.println("Calibration done, paste this into Imu's constructor");
+  Serial.printf("{%.4f, %.4f, %.4f}, {%.4f, %.4f, %.4f}, {%.4f, %.4f, %.4f}\n", gyroBias.x(),
+                gyroBias.y(), gyroBias.z(), accelBias.x(), accelBias.y(), accelBias.z(),
+                accelScale.x(), accelScale.y(), accelScale.z());
 }
 
 void loop() {}

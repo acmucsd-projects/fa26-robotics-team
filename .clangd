@@ -1,5 +1,26 @@
+Index:
+  Background: Build
+
+InlayHints:
+  Enabled: true
+  ParameterNames: true
+  DeducedTypes: true
+  Designators: true
+  BlockEnd: true
+
+Hover:
+  ShowAKA: true
+
+Diagnostics:
+  UnusedIncludes: Strict
+  MissingIncludes: Strict
+
 CompileFlags:
-  CompilationDatabase: embedded/.pio/build/esp32-s3-devkitc-1
+  CompilationDatabase: embedded/.pio/build
+  Add:
+    - -ferror-limit=0
+    - --target=xtensa
+    - -D__XTENSA__=1
   Remove:
     - -mlongcalls
     - -mtext-section-literals

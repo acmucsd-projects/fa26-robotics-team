@@ -17,22 +17,22 @@ float targetPitch = 0;
 bool newTarget = false;
 
 void callback(char *topic, byte *payload, unsigned int length) {
-	String msg;
-	msg.reserve(length);
-	for (unsigned int i = 0; i < length; i++) {
-		msg += (char)payload[i];
-	}
+  String msg;
+  msg.reserve(length);
+  for (unsigned int i = 0; i < length; i++) {
+    msg += (char)payload[i];
+  }
 
-	int commaIdx = msg.indexOf(',');
+  int commaIdx = msg.indexOf(',');
 
-	if (commaIdx == -1) {
-    	Serial.println("Invalid payload: missing comma");
-    	return;
- 	}
-	targetYaw = msg.substring(0, commaIdx).toFloat();
-	targetPitch = msg.substring(commaIdx + 1).toFloat();
-	newTarget = true;
-	Serial.printf("got %s -> yaw %.2f pitch %.2f\n", msg.c_str(), targetYaw, targetPitch);
+  if (commaIdx == -1) {
+    Serial.println("Invalid payload: missing comma");
+    return;
+  }
+  targetYaw = msg.substring(0, commaIdx).toFloat();
+  targetPitch = msg.substring(commaIdx + 1).toFloat();
+  newTarget = true;
+  Serial.printf("got %s -> yaw %.2f pitch %.2f\n", msg.c_str(), targetYaw, targetPitch);
 }
 
 // Wifi Setup

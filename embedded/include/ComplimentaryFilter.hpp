@@ -14,22 +14,20 @@ struct ComplementaryFilter {
   float tilt = 0;
   float pan = 0;
 
-  // r = one IMU reading. Tilt uses gyro y, pan uses gyro z.
   // dt = seconds since the last update.
-  void update(const ImuReading &r, float dt) {
+  void update(Vec3f gyro, Vec3f accel, float dt) {
     // Tilt seen by gravity alone. 57.29578 turns radians into degrees.
-    float accelTilt = atan2f(-r.accel.x, sqrtf(r.accel.y * r.accel.y +
-                                               r.accel.z * r.accel.z)) *
-                      57.29578f;
+    float accelTilt =
+        atan2f(-accel.x(), sqrtf(accel.y() * accel.y() + accel.z() * accel.z())) * 57.29578f;
 
     // no history yet, so start from the accel angle.
     if (!started) {
       tilt = accelTilt;
       started = true;
     } else {
-      tilt = alpha * (tilt + r.gyro.y * dt) + (1 - alpha) * accelTilt;
+      tilt = alpha * (tilt + gyro.y() * dt) + (1 - alpha) * accelTilt;
     }
-    pan += r.gyro.z * dt;
+    pan += gyro.z() * dt;
   }
 
 private:
