@@ -6,25 +6,20 @@
 Imu imu({31.57, -498.17, 91.18}, {1.0106, 1.0074, 0.9943});
 ComplementaryFilter filter;
 
-// servo limits, in degrees from centre (match motor.cpp's MovePos)
+// NEW: servo limits, in degrees from centre (match motor.cpp's MovePos)
 constexpr float PAN_LIMIT_DEG = 90.0f;   // pan (yaw):   -90 to +90
 constexpr float TILT_LIMIT_DEG = 45.0f;  // tilt (pitch): -45 to +45
 
-// where we want to look, in degrees 
+// NEW: where we want to look, in degrees (0 = straight ahead and level)
 float panTargetDeg = 0;
 float tiltTargetDeg = 0;
-
-// Setpoint moves toward the target, so a new target mid-move redirects from where it is
-float panSetDeg = 0;
-float tiltSetDeg = 0;
-constexpr float MAX_STEP_DEG = 2.0f;
 
 // NEW: PID for tilt (one copy, keeps its own memory)
 struct PID {
   float kp, ki, kd;
   float ierror = 0;      // running total of error (I part)
   float lastError = 0;   // error from the previous update (D part)
-  bool first = true;     // no lastError yet: skip D once (avoids a spike on the first update)
+  bool first = true;     // no lastError yet: skip D once (avoids a kick)
 
   PID(float p, float i, float d) : kp(p), ki(i), kd(d) {}
 
@@ -36,8 +31,6 @@ struct PID {
     lastError = error;
     return kp * error + ki * ierror + kd * derror;
   }
-
-  void reset() { ierror = 0; lastError = 0; first = true; }
 };
 PID panPid{0.5f, 0.0f, 0.0f};      // start with Ki = 0 and Kd = 0 for the first test
 constexpr float PAN_SIGN = 1.0f;
@@ -46,6 +39,7 @@ float panCorrDeg = 0;              // latest PID correction
 PID tiltPid{0.5f, 4.0f, 0.0f};     //  kp, ki, kd: starting values, tune on the real head
 constexpr float TILT_SIGN = 1.0f;  //  flip to -1 if tilt corrects the wrong way
 float tiltCorrDeg = 0;
+float panCorrDeg = 0;              //  latest PID correction
 float panCmdDeg = 0;               // the command for the servos, inside the limits
 float tiltCmdDeg = 0;
 
@@ -87,13 +81,8 @@ void loop() {
   // The PID below does the moving, so tilt holds its angle even if the base moves.
   if (newTarget) {
     newTarget = false;
-    float newPan = constrain(targetYaw, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);
-    float newTilt = constrain(targetPitch, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
-    // Big change of target: clear PID memory so it doesn't pull back to the old one
-    if (fabsf(newPan - panTargetDeg) > 5.0f) panPid.reset();
-    if (fabsf(newTilt - tiltTargetDeg) > 5.0f) tiltPid.reset();
-    panTargetDeg = newPan;
-    tiltTargetDeg = newTilt;
+    panTargetDeg = constrain(targetYaw, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);        // NEW
+    tiltTargetDeg = constrain(targetPitch, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);   // NEW
   }
 
   ImuReading r;
@@ -116,15 +105,12 @@ void loop() {
   float pidDt = (now - lastPidUs) / 1e6f;   // seconds since the last PID update
   if (pidDt >= 0.01f) {                     // 10 ms = 100 times a second
     lastPidUs = now;
-    // Step the setpoint toward the latest target
-    panSetDeg += constrain(panTargetDeg - panSetDeg, -MAX_STEP_DEG, MAX_STEP_DEG);
-    tiltSetDeg += constrain(tiltTargetDeg - tiltSetDeg, -MAX_STEP_DEG, MAX_STEP_DEG);
     if (pidDt < 0.1f) {           
-      panCorrDeg = PAN_SIGN * panPid.computePID(filter.pan, panSetDeg, pidDt);
-      tiltCorrDeg = TILT_SIGN * tiltPid.computePID(filter.tilt, tiltSetDeg, pidDt);
+      panCorrDeg = PAN_SIGN * panPid.computePID(filter.pan, panTargetDeg, pidDt);
+      tiltCorrDeg = TILT_SIGN * tiltPid.computePID(filter.tilt, tiltTargetDeg, pidDt);
     }
-    panCmdDeg = constrain(panSetDeg+panCorrDeg, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);
-    tiltCmdDeg = constrain(tiltSetDeg + tiltCorrDeg, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
+    panCmdDeg = constrain(panTargetDeg+panCorrDeg, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);
+    tiltCmdDeg = constrain(tiltTargetDeg + tiltCorrDeg, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
     MovePos(panCmdDeg, tiltCmdDeg);
   }
 
