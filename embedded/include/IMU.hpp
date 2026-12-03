@@ -3,6 +3,7 @@
 
 #pragma once
 #include "Matrix.hpp"
+
 #include "Vector.hpp"
 #include <Arduino.h>
 #include <DFRobot_BMI160.h>
