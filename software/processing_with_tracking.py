@@ -13,7 +13,10 @@ import paho.mqtt.client as mqtt
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 from rfdetr import RFDETR
-from gimbal_kinematics import GimbalKinematics
+if __package__:
+    from .gimbal_kinematics import GimbalKinematics
+else:
+    from gimbal_kinematics import GimbalKinematics
 
 
 # Model paths and detection settings
