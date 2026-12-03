@@ -1,128 +1,205 @@
 #include "ComplimentaryFilter.hpp"
 #include "IMU.hpp"
 #include <Arduino.h>
+#include <Wire.h>          // LATENCY: for Wire.setClock
 #include "mqtt.cpp"
 
 Imu imu({31.57, -498.17, 91.18}, {1.0106, 1.0074, 0.9943});
 ComplementaryFilter filter;
 
-// NEW: servo limits, in degrees from centre (match motor.cpp's MovePos)
-constexpr float PAN_LIMIT_DEG = 90.0f;   // pan (yaw):   -90 to +90
-constexpr float TILT_LIMIT_DEG = 45.0f;  // tilt (pitch): -45 to +45
+// Servo limits, in degrees from centre (match motor.cpp's MovePos)
+constexpr float PAN_LIMIT_DEG = 90.0f;
+constexpr float TILT_LIMIT_DEG = 45.0f;
 
-// NEW: where we want to look, in degrees (0 = straight ahead and level)
+// TARGET = where MQTT told us to go (latest message wins)
 float panTargetDeg = 0;
 float tiltTargetDeg = 0;
 
-// NEW: PID for tilt (one copy, keeps its own memory)
+// SETPOINT = where we're heading right now; walks toward the target
+float panSetDeg = 0;
+float tiltSetDeg = 0;
+constexpr float MAX_STEP_DEG = 2.0f;   // LATENCY: was 1.0. Per 10 ms, so 200 deg/s
+constexpr float BIG_JUMP_DEG = 5.0f;   // new target this far away clears PID memory
+
+// LATENCY: shared between the network task (core 0) and loop() (core 1)
+SemaphoreHandle_t targetLock;          // guards newTarget / targetYaw / targetPitch
+volatile bool arrivedFlag = false;     // loop() raises it, the network task publishes it
+
 struct PID {
   float kp, ki, kd;
-  float ierror = 0;      // running total of error (I part)
-  float lastError = 0;   // error from the previous update (D part)
-  bool first = true;     // no lastError yet: skip D once (avoids a kick)
+  float ierror = 0;
+  float lastError = 0;
+  bool first = true;
 
   PID(float p, float i, float d) : kp(p), ki(i), kd(d) {}
 
   float computePID(float input, float setPoint, float dt) {
     float error = setPoint - input;
-    ierror = constrain(ierror + error * dt, -10.0f, 10.0f);  // stop I growing forever
+    ierror = constrain(ierror + error * dt, -10.0f, 10.0f);
     float derror = first ? 0.0f : (error - lastError) / dt;
     first = false;
     lastError = error;
     return kp * error + ki * ierror + kd * derror;
   }
-};
-PID panPid{0.5f, 0.0f, 0.0f};      // start with Ki = 0 and Kd = 0 for the first test
-constexpr float PAN_SIGN = 1.0f;
-float panCorrDeg = 0;              // latest PID correction
 
-PID tiltPid{0.5f, 4.0f, 0.0f};     //  kp, ki, kd: starting values, tune on the real head
-constexpr float TILT_SIGN = 1.0f;  //  flip to -1 if tilt corrects the wrong way
+  void reset() { ierror = 0; lastError = 0; first = true; }
+};
+
+PID panPid{0.5f, 0.0f, 0.0f};
+constexpr float PAN_SIGN = 1.0f;
+float panCorrDeg = 0;
+
+PID tiltPid{0.5f, 4.0f, 0.0f};
+constexpr float TILT_SIGN = 1.0f;
 float tiltCorrDeg = 0;
-float panCorrDeg = 0;              //  latest PID correction
-float panCmdDeg = 0;               // the command for the servos, inside the limits
+
+float panCmdDeg = 0;
 float tiltCmdDeg = 0;
+
+float stepToward(float current, float target, float maxStep) {
+  if (target > current + maxStep) return current + maxStep;
+  if (target < current - maxStep) return current - maxStep;
+  return target;
+}
+
+// LATENCY: wraps the callback() from mqtt.cpp so it holds the lock while it
+// writes targetYaw / targetPitch / newTarget. mqtt.cpp itself is unchanged.
+void lockedCallback(char *topic, byte *payload, unsigned int length) {
+  xSemaphoreTake(targetLock, portMAX_DELAY);
+  callback(topic, payload, length);
+  xSemaphoreGive(targetLock);
+}
+
+// LATENCY: all network work lives here, on core 0. If Wi-Fi drops and
+// reconnect() blocks, only this task waits; the gimbal keeps stabilising.
+void networkTask(void *) {
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) setup_wifi();
+    if (!client.connected()) reconnect();
+    client.loop();
+    if (arrivedFlag && client.connected()) {
+      arrivedFlag = false;
+      client.publish("gimbal/status", "arrived");
+    }
+    vTaskDelay(1);   // 1 ms breather so core 0's own housekeeping runs
+  }
+}
+
+// CHANGED: copies the target out under the lock, but never waits for it
+void takeNewTarget() {
+  if (xSemaphoreTake(targetLock, 0) != pdTRUE) return;   // MQTT busy: try next loop
+  bool got = newTarget;
+  float yaw = targetYaw;
+  float pitch = targetPitch;
+  newTarget = false;
+  xSemaphoreGive(targetLock);
+
+  if (!got) return;
+  if (!isfinite(yaw) || !isfinite(pitch)) return;        // ignore garbage
+
+  float newPan  = constrain(yaw,   -PAN_LIMIT_DEG,  PAN_LIMIT_DEG);
+  float newTilt = constrain(pitch, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
+
+  if (fabsf(newPan  - panTargetDeg)  > BIG_JUMP_DEG) panPid.reset();
+  if (fabsf(newTilt - tiltTargetDeg) > BIG_JUMP_DEG) tiltPid.reset();
+
+  panTargetDeg  = newPan;
+  tiltTargetDeg = newTilt;
+  Serial.printf("new target  pan %.1f  tilt %.1f\n", panTargetDeg, tiltTargetDeg);
+}
+
+void runControl(uint32_t now) {
+  static uint32_t lastPidUs = now;
+  float pidDt = (now - lastPidUs) / 1e6f;
+  if (pidDt < 0.01f) return;
+  lastPidUs = now;
+
+  panSetDeg  = stepToward(panSetDeg,  panTargetDeg,  MAX_STEP_DEG);
+  tiltSetDeg = stepToward(tiltSetDeg, tiltTargetDeg, MAX_STEP_DEG);
+
+  if (pidDt < 0.1f) {
+    panCorrDeg  = PAN_SIGN  * panPid.computePID(filter.pan,  panSetDeg,  pidDt);
+    tiltCorrDeg = TILT_SIGN * tiltPid.computePID(filter.tilt, tiltSetDeg, pidDt);
+  } else {
+    panPid.reset();
+    tiltPid.reset();
+  }
+
+  panCmdDeg  = constrain(panSetDeg  + panCorrDeg,  -PAN_LIMIT_DEG,  PAN_LIMIT_DEG);
+  tiltCmdDeg = constrain(tiltSetDeg + tiltCorrDeg, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
+  MovePos(panCmdDeg, tiltCmdDeg);
+}
+
+// CHANGED: raises a flag instead of publishing (only the network task touches client)
+void reportArrival() {
+  static bool wasMoving = false;
+  bool moving = panSetDeg != panTargetDeg || tiltSetDeg != tiltTargetDeg;
+  if (wasMoving && !moving) arrivedFlag = true;
+  wasMoving = moving;
+}
+
+// LATENCY: prints the slowest loop of each second. Under 2000 us is healthy.
+void measureLoop() {
+  static uint32_t lastUs = micros(), worstUs = 0, lastReportMs = 0;
+  uint32_t nowUs = micros();
+  if (nowUs - lastUs > worstUs) worstUs = nowUs - lastUs;
+  lastUs = nowUs;
+  if (millis() - lastReportMs >= 1000) {
+    lastReportMs = millis();
+    Serial.printf("worst loop: %lu us\n", worstUs);
+    worstUs = 0;
+  }
+}
 
 void setup() {
   Serial.begin(115200);
   while (!Serial && millis() < 2000) {
   }
 
+  targetLock = xSemaphoreCreateMutex();   // LATENCY: create the lock before anything uses it
+
   motorsBegin();
 
-  // Setup: calls the mqtt server and designated port in MQTT.cpp
   setup_wifi();
+  WiFi.setSleep(false);                   // LATENCY: radio always awake
   client.setServer(mqtt_server, mqtt_port);
-  client.setCallback(callback);
+  client.setCallback(lockedCallback);     // LATENCY: wrapped version of callback()
+  client.setSocketTimeout(1);
 
   if (!imu.begin()) {
     Serial.println("BMI160 init failed");
     while (true) {
     }
   }
+  Wire.setClock(400000);                  // LATENCY: 400 kHz I2C (after imu.begin)
   Serial.println("Calibrating gyro, keep the sensor still...");
   imu.calibrateGyro();
   Serial.println("BMI160 ready");
+
+  // LATENCY: start the network task on core 0. loop() keeps core 1 to itself.
+  xTaskCreatePinnedToCore(networkTask, "net", 8192, NULL, 1, NULL, 0);
 }
 
 void loop() {
-  if (WiFi.status() != WL_CONNECTED) {
-    setup_wifi();
-  }
-  if (!client.connected()) {
-    reconnect();
-  }
-  client.loop();
-  while (espClient.available()) {
-    client.loop();
-  }
+  // CHANGED: no network code here any more; it's all in networkTask
 
-  // CHANGED: a new MQTT target now sets where we WANT to look.
-  // The PID below does the moving, so tilt holds its angle even if the base moves.
-  if (newTarget) {
-    newTarget = false;
-    panTargetDeg = constrain(targetYaw, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);        // NEW
-    tiltTargetDeg = constrain(targetPitch, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);   // NEW
-  }
+  takeNewTarget();
 
   ImuReading r;
   if (!imu.read(r)) {
     Serial.println("read failed");
-    // Wait for the next IMU sample (100 Hz) so a dead IMU doesn't flood serial.
     delay(10);
     return;
   }
 
-  // dt = seconds since the last loop. The filter needs it to turn deg/s into deg.
   static uint32_t last = micros();
   uint32_t now = micros();
-  filter.update(r, (now - last) / 1e6f);
+  float dt = (now - last) / 1e6f;
   last = now;
+  if (dt > 0.05f) dt = 0.05f;
+  filter.update(r, dt);
 
-  // every 10 ms, the PID compares wanted tilt with the filter's tilt,
-  // adds the fix, keeps it inside the limits and moves both servos.
-  static uint32_t lastPidUs = micros();
-  float pidDt = (now - lastPidUs) / 1e6f;   // seconds since the last PID update
-  if (pidDt >= 0.01f) {                     // 10 ms = 100 times a second
-    lastPidUs = now;
-    if (pidDt < 0.1f) {           
-      panCorrDeg = PAN_SIGN * panPid.computePID(filter.pan, panTargetDeg, pidDt);
-      tiltCorrDeg = TILT_SIGN * tiltPid.computePID(filter.tilt, tiltTargetDeg, pidDt);
-    }
-    panCmdDeg = constrain(panTargetDeg+panCorrDeg, -PAN_LIMIT_DEG, PAN_LIMIT_DEG);
-    tiltCmdDeg = constrain(tiltTargetDeg + tiltCorrDeg, -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
-    MovePos(panCmdDeg, tiltCmdDeg);
-  }
-
-  // Print at most every 200 ms so serial doesn't slow the loop down.
-//   static unsigned long lastPrint = 0;
-//   if (millis() - lastPrint >= 200) {
-//     lastPrint = millis();
-//     Serial.printf("accel (m/s^2): %7.2f %7.2f %7.2f  |a| %6.2f   gyro (deg/s): "
-//                   "%8.2f %8.2f %8.2f   tilt %7.2f  pan %7.2f\n",
-//                   r.accel.x, r.accel.y, r.accel.z,
-//                   sqrtf(r.accel.x * r.accel.x + r.accel.y * r.accel.y +
-//                         r.accel.z * r.accel.z),
-//                   r.gyro.x, r.gyro.y, r.gyro.z, filter.tilt, filter.pan); // gyro x y z
-//   }
+  runControl(now);
+  reportArrival();
+  measureLoop();
 }
