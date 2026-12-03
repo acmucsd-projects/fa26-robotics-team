@@ -276,17 +276,20 @@ def threadTarget(global_state):
             elapsed = 0.0 if motion is None else captured_at - motion.last_seen_at
 
             history.prune(captured_at)
-            expired = motion is not None and elapsed >= MAX_OCCLUSION_S
-            predicted_box = (motion.predict(captured_at, history, width, height)
-                             if motion is not None and recovering and not expired else None)
+            # expired = motion is not None and elapsed >= MAX_OCCLUSION_S
+            expired = elapsed >= MAX_OCCLUSION_S
+            # predicted_box = (motion.predict(captured_at, history, width, height)
+            #                  if motion is not None and recovering and not expired else None)
 
             input_frame = frame
             rx = ry = 0
             roi = None
             can_crop = width >= ROI_W and height >= ROI_H
-            if motion is not None and elapsed < FULL_FRAME_AFTER_S and can_crop:
+            # if motion is not None and elapsed < FULL_FRAME_AFTER_S and can_crop:
+            if elapsed < FULL_FRAME_AFTER_S and can_crop:
                 # Visible tracking anchors the crop to the previous raw detection.
-                crop_box = predicted_box if recovering else motion.last_box
+                # crop_box = predicted_box if recovering else motion.last_box
+                crop_box = motion.last_box if motion is not None else None
                 if crop_box is not None:
                     roi = make_roi(crop_box, width, height)
                     rx, ry, rw, rh = roi
@@ -301,15 +304,17 @@ def threadTarget(global_state):
             detected_box = None
             was_recovering = recovering
             if motion is not None:
-                if recovering or expired:
-                    anchor = motion.last_box if predicted_box is None else predicted_box
+                # if recovering or expired:
+                if expired:
+                    # anchor = motion.last_box if predicted_box is None else predicted_box
+                    anchor = motion.last_box
                     turn = history.displacement(motion.last_seen_at, captured_at)
                     radius = 100 if expired else min(75, 40 + 20*elapsed + 4*np.linalg.norm(turn))
                     detected_box = motion.select(detections.xyxy, anchor, radius, confirm=True)
                 else:
                     detected_box = motion.select(detections.xyxy, motion.last_box,
                                                  REACQUIRE_RADIUS_PX)
-                recovering = detected_box is None
+                # recovering = detected_box is None
             else:
                 if hands is None:
                     hands = open_hand_landmarker()
@@ -349,17 +354,17 @@ def threadTarget(global_state):
             else:
                 global_state.center_point = None
 
-            if detected_box is None and motion is not None:
-                if predicted_box is None and not was_recovering and not expired:
-                    predicted_box = motion.predict(captured_at, history, width, height)
-                if predicted_box is not None:
-                    x1, y1, x2, y2 = map(round, predicted_box)
-                    cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 0, 255), 2)
-                    cv2.circle(frame, box_center(predicted_box), 5, (255, 0, 0), -1)
-                    cv2.putText(frame, 'PREDICTED', (max(0, x1), max(15, y1 - 8)),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
-            else:
-                draw_detections(frame, detections, detected_box)
+            # if detected_box is None and motion is not None:
+            #     if predicted_box is None and not was_recovering and not expired:
+            #         predicted_box = motion.predict(captured_at, history, width, height)
+            #     if predicted_box is not None:
+            #         x1, y1, x2, y2 = map(round, predicted_box)
+            #         cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 0, 255), 2)
+            #         cv2.circle(frame, box_center(predicted_box), 5, (255, 0, 0), -1)
+            #         cv2.putText(frame, 'PREDICTED', (max(0, x1), max(15, y1 - 8)),
+            #                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
+            # else:
+            draw_detections(frame, detections, detected_box)
 
             if roi is not None:
                 x, y, rw, rh = roi
