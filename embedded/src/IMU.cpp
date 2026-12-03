@@ -11,6 +11,7 @@ bool Imu::begin() {
   // The library has no setters for range and rate, so we write the registers.
   // Config byte = filter mode in the top 4 bits | output rate in the bottom 4.
   // To change a range, also change the matching constant in IMU.hpp.
+
   return bmi160.I2cInit(IMU_ADDR) == BMI160_OK &&
          writeReg(BMI160_ACCEL_CONFIG_ADDR,
                   BMI160_ACCEL_BW_OSR4_AVG1 << 4 | BMI160_ACCEL_ODR_100HZ) &&
@@ -34,6 +35,7 @@ void Imu::averageRaw(Vec3 &gyro, Vec3 &accel, int samples) {
     // 10 ms = one new reading at 100 Hz.
     delay(10);
   }
+
   gyro = Vec3(sum[0], sum[1], sum[2]) / float(samples);
   accel = Vec3(sum[3], sum[4], sum[5]) / float(samples);
 }
@@ -46,6 +48,7 @@ void Imu::calibrateGyro(int samples) {
 // Reads all 6 values in one go: 12 bytes starting at the gyro data register.
 // Each value is 2 bytes, low byte first. Result: d = gyro x y z, accel x y z.
 bool Imu::readRaw(int16_t *d) {
+
   Wire.beginTransmission(IMU_ADDR);
   Wire.write(BMI160_GYRO_DATA_ADDR);
   if (Wire.endTransmission() != 0)
@@ -65,6 +68,7 @@ bool Imu::read(ImuReading &out) {
   if (!readRaw(d))
     return false;
 
+
   Vec3 rawGyro(d[0], d[1], d[2]);
   Vec3 rawAccel(d[3], d[4], d[5]);
   // Accel: remove offset, fix sensitivity, then counts -> m/s^2.
@@ -77,6 +81,7 @@ bool Imu::read(ImuReading &out) {
 
 // Sends 2 bytes: which register, then the value. True if the chip answered.
 bool Imu::writeReg(uint8_t reg, uint8_t value) {
+
   Wire.beginTransmission(IMU_ADDR);
   Wire.write(reg);
   Wire.write(value);
@@ -85,6 +90,7 @@ bool Imu::writeReg(uint8_t reg, uint8_t value) {
 
 // Points the servos at the board's tilt, from accel only (no filter).
 void MovePos(int id, int position_number);
+
 bool imuDriveMotors(Imu &imu) {
   ImuReading r;
   if (!imu.read(r))

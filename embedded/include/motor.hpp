@@ -8,5 +8,5 @@
 
 
 
-void MovePos(float yaw, float pitch);
-void motorsBegin();
+void MovePos(int id, int position);
+
