@@ -16,33 +16,42 @@ float tiltTargetDeg = 0;
 float panActualDeg = 0;
 float tiltActualDeg = 0;
 
-// NEW: PID for tilt (one copy, keeps its own memory)
+// PID that only trims the last few degrees. The servo does the big move itself;
+// the PID waits until it is close, then removes the small leftover error.
 struct PID {
   float kp, ki, kd;
-  float ierror = 0;      // running total of error (I part)
-  float deadband = 0.2f; // errors smaller than this count as 0 (servo step = 0.09 deg)
-  float lastError = 0;   // error from the previous update (D part)
-  bool first = true;     // no lastError yet: skip D once (avoids a kick)
+  float ierror = 0;        // running total of error (I part)
+  float lastInput = 0;     // last measured angle (D part)
+  bool first = true;       // no lastInput yet: skip D once
+  float deadband = 0.2f;   // errors smaller than this count as 0 (servo step = 0.09 deg)
+  float window = 3.0f;     // only correct when within this many degrees of the target
+  float maxCorr = 3.0f;    // never add more than this many degrees
 
   PID(float p, float i, float d) : kp(p), ki(i), kd(d) {}
 
   float computePID(float input, float setPoint, float dt) {
     float error = setPoint - input;
-    if (fabsf(error) < deadband) error = 0;                    // stop tiny back-and-forth
-    ierror = constrain(ierror + error * dt, -5.0f, 5.0f);      // stop I growing forever
-    float derror = first ? 0.0f : (error - lastError) / dt;
+    if (fabsf(error) > window) {   // still travelling: no correction, no memory build-up
+      reset();
+      return 0;
+    }
+    if (fabsf(error) < deadband) error = 0;
+    float iLimit = ki > 0 ? maxCorr / ki : 0;                // I alone can't exceed maxCorr
+    ierror = constrain(ierror + error * dt, -iLimit, iLimit);
+    float dInput = first ? 0.0f : (input - lastInput) / dt;  // D on the measurement, not the error
     first = false;
-    lastError = error;
-    return kp * error + ki * ierror + kd * derror;
+    lastInput = input;
+    float out = kp * error + ki * ierror - kd * dInput;
+    return constrain(out, -maxCorr, maxCorr);
   }
 
-  void reset() { ierror = 0; lastError = 0; first = true; }
+  void reset() { ierror = 0; first = true; }
 };
-PID panPid{0.3f, 0.5f, 0.0f};      // kp, ki, kd for servo-position feedback
+PID panPid{0.2f, 1.0f, 0.0f};      // kp, ki, kd
 constexpr float PAN_SIGN = 1.0f;
 float panCorrDeg = 0;              // latest PID correction
 
-PID tiltPid{0.3f, 0.5f, 0.0f};     // kp, ki, kd for servo-position feedback
+PID tiltPid{0.2f, 1.0f, 0.0f};     // kp, ki, kd
 constexpr float TILT_SIGN = 1.0f;  //  flip to -1 if tilt corrects the wrong way
 float tiltCorrDeg = 0;
 float panCmdDeg = 0;               // the command for the servos, inside the limits
