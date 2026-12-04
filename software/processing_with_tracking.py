@@ -45,10 +45,11 @@ TOPIC = 'gimbal/commands'
 
 # Load RF-DETR once instead of reloading it for every frame
 model = RFDETR.from_checkpoint(str(MODEL_PATH))
-SETTLE_WINDOW_S = 0.15
+SETTLE_WINDOW_S = 0.150
 MAX_FRAME_AGE_S = 0.30
 CORRECTION_GAIN = 0.5
-DEADBAND_DEG = 0.75
+YAW_DEADBAND_DEG = 5.0
+PITCH_DEADBAND_DEG = 2.0
 MAX_STEP_DEG = 5.0
 
 
@@ -86,20 +87,45 @@ def send_kin(client, center, width, height, captured_at, settle_until, history):
     if not client.is_connected():
         return settle_until
 
-    def adjustment(error):
-        if abs(error) <= DEADBAND_DEG:
-            return 0.0
-        return max(-MAX_STEP_DEG, min(MAX_STEP_DEG, CORRECTION_GAIN * error))
+    # def adjustment(error):
+    #     if abs(error) <= DEADBAND_DEG:
+    #         print(f'[PROCESSING] Gimbal error {error:.3f}° within deadband. No command sent.')
+    #         return 0.0
+    #     return max(-MAX_STEP_DEG, min(MAX_STEP_DEG, CORRECTION_GAIN * error))
 
-    yaw, pitch = map(adjustment, kinematics.angles_for_pixel(center, width, height))
+    # yaw, pitch = map(adjustment, kinematics.angles_for_pixel(center, width, height))
+    yaw, pitch = kinematics.angles_for_pixel(center, width, height)
     if yaw or pitch:
-        payload = f'{yaw:.3f},{pitch:.3f}'
-        print(f'[PROCESSING] Sending gimbal command: {payload}')
-        result = client.publish(TOPIC, payload, qos=0, retain=False)
-        if result.rc == mqtt.MQTT_ERR_SUCCESS:
-            sent_at = time.monotonic()
-            history.record(sent_at, round(yaw, 3), round(pitch, 3))
-            return sent_at + SETTLE_WINDOW_S
+        # yaw = max(-MAX_STEP_DEG, min(MAX_STEP_DEG, CORRECTION_GAIN * yaw))
+        # pitch = max(-MAX_STEP_DEG, min(MAX_STEP_DEG, CORRECTION_GAIN * pitch))
+        if abs(yaw) >= YAW_DEADBAND_DEG and abs(pitch) >= PITCH_DEADBAND_DEG:
+            payload = f'{yaw:.3f},{pitch:.3f}'
+            print(f'[PROCESSING] Sending gimbal command: {payload}')
+            result = client.publish(TOPIC, payload, qos=0, retain=False)
+            if result.rc == mqtt.MQTT_ERR_SUCCESS:
+                sent_at = time.monotonic()
+                history.record(sent_at, round(yaw, 3), round(pitch, 3))
+                return sent_at + SETTLE_WINDOW_S
+        elif abs(yaw) >= YAW_DEADBAND_DEG:
+            payload = f'{yaw:.3f},0.000'
+            print(f'[PROCESSING] Sending gimbal command: {payload}')
+            result = client.publish(TOPIC, payload, qos=0, retain=False)
+            print(f"[PROCESSING] Gimbal error pitch={pitch:.3f}° exceeds deadband. No command sent.")
+            if result.rc == mqtt.MQTT_ERR_SUCCESS:
+                sent_at = time.monotonic()
+                history.record(sent_at, round(yaw, 3), 0.0)
+                return sent_at + SETTLE_WINDOW_S
+        elif abs(pitch) >= PITCH_DEADBAND_DEG:
+            payload = f'0.000,{pitch:.3f}'
+            print(f'[PROCESSING] Sending gimbal command: {payload}')
+            result = client.publish(TOPIC, payload, qos=0, retain=False)
+            print(f"[PROCESSING] Gimbal error yaw={yaw:.3f}° exceeds deadband. No command sent.")
+            if result.rc == mqtt.MQTT_ERR_SUCCESS:
+                sent_at = time.monotonic()
+                history.record(sent_at, 0.0, round(pitch, 3))
+                return sent_at + SETTLE_WINDOW_S
+        else:
+            print(f'[PROCESSING] Gimbal error yaw={yaw:.3f}°, pitch={pitch:.3f}° exceeds deadband. No command sent.')
     return settle_until
 
 
@@ -168,6 +194,7 @@ class TargetMotion:
         self.last_box = None
         self.last_seen_at = None
         self.velocity = None
+        self.last_roi = None
 
         self.pending = None
 
@@ -188,18 +215,51 @@ class TargetMotion:
     def predict(self, captured_at, history, width, height):
         # Local yaw/pitch approximation for small relative corrections.
         angle = self.angle - history.displacement(self.last_seen_at, captured_at)
+
         if self.velocity is not None:
             angle += self.velocity * (captured_at - self.last_seen_at)
+
         if np.max(np.abs(angle)) >= 85:
             return None
+        
         yaw, pitch = np.radians(angle)
         fx = width / (2 * kinematics.horizontal_half_fov_tan)
         ty = kinematics.vertical_half_fov_tan
         fy = fx if ty is None else height / (2 * ty)
+
         x = width/2 + fx * math.tan(yaw)
         y = height/2 - fy * math.tan(pitch) / math.cos(yaw)
+
         dx, dy = np.subtract((x,y), box_center(self.last_box))
+
         return np.array(self.last_box) + (dx,dy,dx,dy)
+
+    def predict_roi(self, captured_at, history, width, height):
+        # elapsed = captured_at - self.last_seen_at
+        # vx, vy = self.velocity or (0.0, 0.0)
+        # dx, dy = vx * elapsed, vy * elapsed
+        # x1, y1, x2, y2 = self.last_roi
+        # return x1 + dx, y1 + dy, x2 + dx, y2 + dy
+        # Local yaw/pitch approximation for small relative corrections.
+        angle = self.angle - history.displacement(self.last_seen_at, captured_at)
+
+        if self.velocity is not None:
+            angle += self.velocity * (captured_at - self.last_seen_at)
+
+        if np.max(np.abs(angle)) >= 85:
+            return None
+        
+        yaw, pitch = np.radians(angle)
+        fx = width / (2 * kinematics.horizontal_half_fov_tan)
+        ty = kinematics.vertical_half_fov_tan
+        fy = fx if ty is None else height / (2 * ty)
+
+        x = width/2 + fx * math.tan(yaw)
+        y = height/2 - fy * math.tan(pitch) / math.cos(yaw)
+
+        dx, dy = np.subtract((x,y), box_center(self.last_roi))
+
+        return np.array(self.last_roi) + (dx,dy,dx,dy)
 
     def select(self, boxes, anchor, radius, confirm=False):
         candidates = []
@@ -276,23 +336,29 @@ def threadTarget(global_state):
             elapsed = 0.0 if motion is None else captured_at - motion.last_seen_at
 
             history.prune(captured_at)
-            # expired = motion is not None and elapsed >= MAX_OCCLUSION_S
-            expired = elapsed >= MAX_OCCLUSION_S
+            expired = motion is not None and elapsed >= MAX_OCCLUSION_S
             # predicted_box = (motion.predict(captured_at, history, width, height)
             #                  if motion is not None and recovering and not expired else None)
+
+            # predicted_box = (motion.predict(captured_at, history, width, height)
+            #                  if motion is not None and not expired else None)
+
 
             input_frame = frame
             rx = ry = 0
             roi = None
             can_crop = width >= ROI_W and height >= ROI_H
-            # if motion is not None and elapsed < FULL_FRAME_AFTER_S and can_crop:
-            if elapsed < FULL_FRAME_AFTER_S and can_crop:
+            if motion is not None and elapsed < FULL_FRAME_AFTER_S and can_crop:
                 # Visible tracking anchors the crop to the previous raw detection.
                 # crop_box = predicted_box if recovering else motion.last_box
-                crop_box = motion.last_box if motion is not None else None
+                # crop_box = predicted_box if motion is not None else motion.last_box
+
+                # crop_box = (motion.predict_roi(captured_at, history, width, height)
+                #              if motion is not None and not expired else None)
+                crop_box = motion.last_box
                 if crop_box is not None:
-                    roi = make_roi(crop_box, width, height)
-                    rx, ry, rw, rh = roi
+                    motion.last_roi = make_roi(crop_box, width, height)
+                    rx, ry, rw, rh = motion.last_roi
                     input_frame = frame[ry:ry + rh, rx:rx + rw]
 
             detections = model.predict(input_frame, threshold=DETECTION_THRESHOLD)
@@ -350,7 +416,7 @@ def threadTarget(global_state):
                 if len(packet) == 3:
                     settle_until = send_kin(client, center, width, height, captured_at, settle_until, history)
                 if can_crop:
-                    roi = make_roi(detected_box, width, height)
+                    motion.last_roi = make_roi(detected_box, width, height)
             else:
                 global_state.center_point = None
 
@@ -364,11 +430,13 @@ def threadTarget(global_state):
             #         cv2.putText(frame, 'PREDICTED', (max(0, x1), max(15, y1 - 8)),
             #                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
             # else:
+
             draw_detections(frame, detections, detected_box)
 
-            if roi is not None:
-                x, y, rw, rh = roi
-                cv2.rectangle(frame, (x, y), (x + rw - 1, y + rh - 1), (0, 0, 255), 1)
+            if motion is not None:
+                if motion.last_roi is not None:
+                    x, y, rw, rh = motion.last_roi
+                    cv2.rectangle(frame, (x, y), (x + rw - 1, y + rh - 1), (0, 0, 255), 1)
 
             global_state.output_stack.put((frame_number, frame))
 

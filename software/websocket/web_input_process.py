@@ -40,6 +40,7 @@ def input_worker(global_state):
                 continue
 
             frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+            rotated_frame = cv2.rotate(frame_rgb, cv2.ROTATE_90_COUNTERCLOCKWISE)
         except cv2.error:
             continue
         finally:
@@ -48,7 +49,7 @@ def input_worker(global_state):
         # The RF-DETR processing thread reads this tuple from input_stack.
         
         global_state.input_stack.put(
-        (frame_number, received_at, frame_rgb))
+        (frame_number, received_at, rotated_frame))
 
 
 def start_input_thread(global_state):
