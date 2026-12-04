@@ -1,10 +1,9 @@
-#include "ComplimentaryFilter.hpp"
-#include "IMU.hpp"
-#include "MQTT.cpp"
+#include "Motor.hpp"
+#include "SCServo.h"
+#include "motor.hpp" // MovePos, motorsBegin
+#include "mqtt.cpp"
 #include <Arduino.h>
-
-Imu imu({4.5263, 5.8273, -3.0253}, {-7.7576, -510.4148, 91.7549}, {1.0080, -1.0080, 0.9991});
-ComplementaryFilter filter;
+extern SMS_STS st; // servo bus object from motor.cpp
 
 // NEW: servo limits, in degrees from centre (match motor.cpp's MovePos)
 constexpr float PAN_LIMIT_DEG = 90.0f;  // pan (yaw):   -90 to +90
@@ -14,41 +13,52 @@ constexpr float TILT_LIMIT_DEG = 45.0f; // tilt (pitch): -45 to +45
 float panTargetDeg = 0;
 float tiltTargetDeg = 0;
 
-// NEW: PID for tilt (one copy, keeps its own memory)
+// Where the servos report they are, in degrees (read with st.ReadPos)
+float panActualDeg = 0;
+float tiltActualDeg = 0;
+
+// PID that only trims the last few degrees. The servo does the big move itself;
+// the PID waits until it is close, then removes the small leftover error.
 struct PID {
   float kp, ki, kd;
-  float ierror = 0;    // running total of error (I part)
-  float lastError = 0; // error from the previous update (D part)
-  bool first = true;   // no lastError yet: skip D once (avoids a kick)
+  float ierror = 0;      // running total of error (I part)
+  float lastInput = 0;   // last measured angle (D part)
+  bool first = true;     // no lastInput yet: skip D once
+  float deadband = 0.2f; // errors smaller than this count as 0 (servo step = 0.09 deg)
+  float window = 5.0f;
+  float maxCorr = 3.0f; // never add more than this many degrees
 
   PID(float p, float i, float d) : kp(p), ki(i), kd(d) {}
 
   float computePID(float input, float setPoint, float dt) {
     float error = setPoint - input;
-    ierror =
-        constrain(ierror + error * dt, -10.0f, 10.0f); // stop I growing forever
-    float derror = first ? 0.0f : (error - lastError) / dt;
+    if (fabsf(error) > window) { // still travelling: no correction, no memory build-up
+      reset();
+      return 0;
+    }
+    if (fabsf(error) < deadband)
+      error = 0;
+    float iLimit = ki > 0 ? maxCorr / ki : 0; // I alone can't exceed maxCorr
+    ierror = constrain(ierror + error * dt, -iLimit, iLimit);
+    float dInput = first ? 0.0f : (input - lastInput) / dt; // D on the measurement, not the error
     first = false;
-    lastError = error;
-    return kp * error + ki * ierror + kd * derror;
+    lastInput = input;
+    float out = kp * error + ki * ierror - kd * dInput;
+    return constrain(out, -maxCorr, maxCorr);
+  }
+
+  void reset() {
+    ierror = 0;
+    first = true;
   }
 };
-PID panPid{0.5f, 0.0f, 0.0f}; // start with Ki = 0 and Kd = 0 for the first test
-constexpr float PAN_SIGN = 1.0f;
-float panCorrDeg = 0; // latest PID correction
-
-PID tiltPid{0.5f, 4.0f,
-            0.0f}; //  kp, ki, kd: starting values, tune on the real head
-constexpr float TILT_SIGN = 1.0f; //  flip to -1 if tilt corrects the wrong way
-float tiltCorrDeg = 0;
-float panCmdDeg = 0; // the command for the servos, inside the limits
-float tiltCmdDeg = 0;
 
 void setup() {
   Serial.begin(115200);
   while (!Serial && millis() < 2000) {
   }
 
+  st.IOTimeOut = 10; // wait 10 ms (not 100) for a servo that does not answer
   motorsBegin();
 
   // Setup: calls the mqtt server and designated port in MQTT.cpp
@@ -56,18 +66,31 @@ void setup() {
   client.setServer(mqtt_server, mqtt_port);
   client.setCallback(callback);
 
-  if (!imu.begin()) {
-    Serial.println("BMI160 init failed");
-    while (true) {
-    }
-  }
-  Serial.println("BMI160 ready");
-}
-
-void loop() {
   if (WiFi.status() != WL_CONNECTED) {
     setup_wifi();
   }
+  if (!client.connected()) {
+    reconnect();
+  }
+}
+
+unsigned long last;
+unsigned long dt;
+PID panPid{0.1f, 0.0f, 0.0f}; // kp, ki, kd for servo-position feedback
+constexpr float PAN_SIGN = 1.0f;
+
+PID tiltPid{0.3f, 0.5f, 0.0f};    // kp, ki, kd for servo-position feedback
+constexpr float TILT_SIGN = 1.0f; //  flip to -1 if tilt corrects the wrong way
+
+void loop() {
+  // Loop frequency restriction
+  unsigned long now{micros()};
+  if (now < last + 100) {
+    return;
+  }
+  dt = now - last;
+  last = now;
+
   if (!client.connected()) {
     reconnect();
   }
@@ -77,60 +100,30 @@ void loop() {
   }
 
   // CHANGED: a new MQTT target now sets where we WANT to look.
-  // The PID below does the moving, so tilt holds its angle even if the base
-  // moves.
-  if (newTarget) {
-    newTarget = false;
-    panTargetDeg = constrain(targetYaw, -PAN_LIMIT_DEG, PAN_LIMIT_DEG); // NEW
-    tiltTargetDeg =
-        constrain(targetPitch, -TILT_LIMIT_DEG, TILT_LIMIT_DEG); // NEW
-  }
+  // the PID below makes each servo actually reach that angle (e.g. against load or sag).
 
-  Vec3f gyro;
-  Vec3f accel;
-  if (!imu.read(gyro, accel)) {
-    Serial.println("read failed");
-    // Wait for the next IMU sample (100 Hz) so a dead IMU doesn't flood serial.
-    delay(10);
-    return;
+  // Ask each servo where it is (-1 = no reply). Steps -> degrees, same maths as MovePos.
+  int panPos = st.ReadPos(1);
+  int tiltPos = st.ReadPos(2);
+  float encoderPan;
+  float encoderTilt;
+  if (panPos != -1) {
+    encoderPan = (panPos - 2048) * 90.0f / 1024.0f;
   }
-
-  // dt = seconds since the last loop. The filter needs it to turn deg/s into
-  // deg.
-  static uint32_t last = micros();
-  uint32_t now = micros();
-  filter.update(gyro, accel, (now - last) / 1e6f);
-  last = now;
-
-  // every 10 ms, the PID compares wanted tilt with the filter's tilt,
-  // adds the fix, keeps it inside the limits and moves both servos.
-  static uint32_t lastPidUs = micros();
-  float pidDt = (now - lastPidUs) / 1e6f; // seconds since the last PID update
-  if (pidDt >= 0.01f) {                   // 10 ms = 100 times a second
-    lastPidUs = now;
-    if (pidDt < 0.1f) {
-      panCorrDeg =
-          PAN_SIGN * panPid.computePID(filter.pan, panTargetDeg, pidDt);
-      tiltCorrDeg =
-          TILT_SIGN * tiltPid.computePID(filter.tilt, tiltTargetDeg, pidDt);
-    }
-    // panCmdDeg = constrain(panTargetDeg+panCorrDeg, -PAN_LIMIT_DEG,
-    // PAN_LIMIT_DEG); tiltCmdDeg = constrain(tiltTargetDeg + tiltCorrDeg,
-    // -TILT_LIMIT_DEG, TILT_LIMIT_DEG);
-    MovePos(panTargetDeg, tiltTargetDeg);
+  if (tiltPos != -1) {
+    encoderTilt = (tiltPos - 2437) * 45.0f / 512.0f;
   }
+  float panCmdDeg{0};
+  if (panPos != -1) {
+    panCmdDeg = panPid.computePID(encoderPan, targetYaw, dt / 1e6f);
+  }
+  MovePos(constrain(targetYaw + PAN_SIGN * panCmdDeg, -PAN_LIMIT_DEG, PAN_LIMIT_DEG), 0.0F);
 
   // Print at most every 200 ms so serial doesn't slow the loop down.
   //   static unsigned long lastPrint = 0;
   //   if (millis() - lastPrint >= 200) {
   //     lastPrint = millis();
-  //     Serial.printf("accel (m/s^2): %7.2f %7.2f %7.2f  |a| %6.2f   gyro
-  //     (deg/s): "
-  //                   "%8.2f %8.2f %8.2f   tilt %7.2f  pan %7.2f\n",
-  //                   r.accel.x, r.accel.y, r.accel.z,
-  //                   sqrtf(r.accel.x * r.accel.x + r.accel.y * r.accel.y +
-  //                         r.accel.z * r.accel.z),
-  //                   r.gyro.x, r.gyro.y, r.gyro.z, filter.tilt, filter.pan);
-  //                   // gyro x y z
+  //     Serial.printf("pan target %6.1f actual %6.1f   tilt target %6.1f actual %6.1f\n",
+  //                   panTargetDeg, panActualDeg, tiltTargetDeg, tiltActualDeg);
   //   }
 }

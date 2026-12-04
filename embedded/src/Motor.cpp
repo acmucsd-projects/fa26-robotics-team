@@ -31,16 +31,16 @@ void MovePos(float yaw, float pitch) {
     position1 = 2048 + 1024 * (float)(yaw / 90);
   }
 
-  if (pitch > 45) {
-    position2 = 2949;
-  } else if (pitch < -45) {
-    position2 = 1925;
-  } else {
-    position2 = 2437 + 512 * (float)(pitch / 45);
-  }
+  // if (pitch > 45) {
+  //   position2 = 2949;
+  // } else if (pitch < -45) {
+  //   position2 = 1925;
+  // } else {
+  //   position2 = 2437 + 512 * (float)(pitch / 45);
+  // }
 
   st.WritePosEx(1, position1, SPEED, 50);
-  st.WritePosEx(2, position2, SPEED, 50);
+  // st.WritePosEx(2, position2, SPEED, 50);
 }
 
 // void setup() {
@@ -54,7 +54,7 @@ void motorsBegin() {
   st.pSerial = &Serial1;
 
   Serial.println(st.ReadPos(SERVO1));
-  Serial.println(st.ReadPos(SERVO2));
+  // Serial.println(st.ReadPos(SERVO2));
 
   // this for loop moves the gimbal as smoothly as a differentiable function brochacho
 
@@ -68,10 +68,12 @@ void motorsBegin() {
   delay(1500);
   Serial.println("Scanning bus");
 
-  for (int id = 1; id <= 20; id++) {
+  for (int id{1}; id < 3; id++) {
     if (st.Ping(id) == id) {
       Serial.print("Found servo ID:");
       Serial.println(id);
+    } else {
+      Serial.println("Error");
     }
   }
 }
