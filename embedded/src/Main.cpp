@@ -123,6 +123,7 @@ void loop() {
   Vec3f accel;
   imu.read(gyro, accel);
   filter.update(gyro, accel, encoderPan, encoderTilt, dt);
-  float panCmdDeg{panPid.computePID(encoderPan, targetYaw, dt)};
+  float panCmdDeg{panPid.computePID(filter.pan, targetYaw, dt)};
+  // float tiltCmdDeg{tiltPid.computePID(filter.tilt, targetPitch, dt)};
   MovePos(constrain(targetYaw + (PAN_SIGN * panCmdDeg), -PAN_LIMIT_DEG, PAN_LIMIT_DEG), 0.0F);
 }

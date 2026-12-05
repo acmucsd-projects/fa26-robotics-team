@@ -1,5 +1,6 @@
 #include "Motor.hpp"
 #include <Arduino.h>
+#include <HardwareSerial.h>
 #include <SCServo.h>
 #include <SMS_STS.h>
 #include <Wire.h>
@@ -21,23 +22,23 @@ constexpr int MAX_CURR = 8;
 
 // id = 1 for yaw and 2 for pitch
 void MovePos(float yaw, float pitch) {
-  int position1;
-  int position2;
+  short position1;
+  short position2;
   if (yaw > 90) {
     position1 = 3024;
   } else if (yaw < -90) {
     position1 = 978;
   } else {
-    position1 = 2048 + 1024 * (float)(yaw / 90);
+    position1 = static_cast<short>(2048 + (1024 * yaw / 90));
   }
 
-  // if (pitch > 45) {
-  //   position2 = 2949;
-  // } else if (pitch < -45) {
-  //   position2 = 1925;
-  // } else {
-  //   position2 = 2437 + 512 * (float)(pitch / 45);
-  // }
+  if (pitch > 45) {
+    position2 = 2949;
+  } else if (pitch < -45) {
+    position2 = 1925;
+  } else {
+    position2 = static_cast<short>(2437 + (512 * (pitch / 45)));
+  }
 
   st.WritePosEx(1, position1, SPEED, 50);
   // st.WritePosEx(2, position2, SPEED, 50);
@@ -57,7 +58,6 @@ void motorsBegin() {
   // Serial.println(st.ReadPos(SERVO2));
 
   // this for loop moves the gimbal as smoothly as a differentiable function brochacho
-
   for (int i = -100; i <= 100; i++) {
     MovePos(i * 0.9, i * 0.45);
     delay(25);
@@ -70,11 +70,11 @@ void motorsBegin() {
 
   for (int id{1}; id < 3; id++) {
     if (st.Ping(id) == id) {
-      Serial.print("Found servo ID:");
-      Serial.println(id);
+      Serial.print("Found servo ID: ");
     } else {
-      Serial.println("Error");
+      Serial.print("Error finding servo ID: ");
     }
+    Serial.println(id);
   }
 }
 
