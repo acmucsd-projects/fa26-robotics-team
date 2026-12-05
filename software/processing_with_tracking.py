@@ -264,25 +264,30 @@ class TargetMotion:
 
     def select(self, boxes, anchor, radius, confirm=False):
         candidates = []
+        best_distance = math.inf
+        best_box = None
         for box in boxes:
             distance = math.dist(box_center(box), box_center(anchor))
-            if distance > radius:
-                continue
-            ratio = (box[3]-box[1]) / (anchor[3]-anchor[1])
-            if not .65 <= ratio <= 1.55:
-                continue
+            if distance < best_distance:
+                best_distance = distance
+                best_box = box
+            # if distance > radius:
+            #     continue
+            # ratio = (box[3]-box[1]) / (anchor[3]-anchor[1])
+            # if not .65 <= ratio <= 1.55:
+            #     continue
             candidates.append((distance, box))
         candidates.sort(key=lambda pair: pair[0])
         if not candidates or (len(candidates)>1 and candidates[1][0]-candidates[0][0]<15):
             self.pending = None
             return None
         box = candidates[0][1]
-        center = box_center(box)
+        center = box_center(best_box)
         previous = self.pending
         self.pending = center
         if confirm and (previous is None or math.dist(previous, center)>35):
             return None
-        return box
+        return best_box
 
 
 def open_hand_landmarker():
