@@ -9,15 +9,15 @@ SMS_STS st;
 #define SERVO_RX 15
 #define SERVO_TX 16
 
-const int SPEED = 4000;
-int MIN1 = 500;
-int MAX1 = 500;
-int MIN2 = 500;
-int MAX2 = 500;
-const int SERVO1 = 1;
-const int SERVO2 = 2;
-const int SERVO_INVCENTER = 2438;
-const int MAX_CURR = 8;
+constexpr int SPEED = 4000;
+constexpr int MIN1 = 500;
+constexpr int MAX1 = 500;
+constexpr int MIN2 = 500;
+constexpr int MAX2 = 500;
+constexpr int SERVO1 = 1;
+constexpr int SERVO2 = 2;
+constexpr int SERVO_INVCENTER = 2438;
+constexpr int MAX_CURR = 8;
 
 // id = 1 for yaw and 2 for pitch
 void MovePos(float yaw, float pitch) {

@@ -79,7 +79,7 @@ void setup() {
 
 namespace {
 unsigned long last;
-unsigned long dt;
+float dt;
 PID panPid{0.1F, 0.0F, 0.0F}; // kp, ki, kd for servo-position feedback
 constexpr float PAN_SIGN = 1.0F;
 
@@ -97,7 +97,7 @@ void loop() {
   if (now < last + 50'000) {
     return;
   }
-  dt = now - last;
+  dt = static_cast<float>(now - last) / 1e6F;
   last = now;
 
   if (!client.connected()) {
@@ -114,16 +114,15 @@ void loop() {
   // Ask each servo where it is (-1 = no reply). Steps -> degrees, same maths as MovePos.
   int panPos = st.ReadPos(1);
   int tiltPos = st.ReadPos(2);
-  if (panPos != -1 || tiltPos != 1) {
+  if (panPos == -1 || tiltPos == 1) {
     return;
   }
   float encoderPan{static_cast<float>(panPos - 2048) * 90.0F / 1024.0F};
   float encoderTilt{static_cast<float>(tiltPos - 2437) * 45.0F / 512.0F};
-  Vec3f gyro{};
-  Vec3f accel{};
+  Vec3f gyro;
+  Vec3f accel;
   imu.read(gyro, accel);
-  float dtInS{static_cast<float>(dt) / 1e6F};
-  filter.update(gyro, accel, encoderPan, encoderTilt, dtInS);
-  float panCmdDeg{panPid.computePID(encoderPan, targetYaw, dtInS)};
+  filter.update(gyro, accel, encoderPan, encoderTilt, dt);
+  float panCmdDeg{panPid.computePID(encoderPan, targetYaw, dt)};
   MovePos(constrain(targetYaw + (PAN_SIGN * panCmdDeg), -PAN_LIMIT_DEG, PAN_LIMIT_DEG), 0.0F);
 }
