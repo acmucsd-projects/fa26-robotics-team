@@ -8,3 +8,6 @@ venv/
 env/
 ENV/
 .DS_Store
+software/simulator/worlds/.Gimbal Simulation.wbproj
+cert.pem
+key.pem

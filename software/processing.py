@@ -1,480 +1,280 @@
+import math
 import queue
-import cv2
 import threading
 import time
-import math
-import urllib.request
 import traceback
+import urllib.request
 from pathlib import Path
 
+import cv2
 import mediapipe as mp
+import paho.mqtt.client as mqtt
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
-
 from rfdetr import RFDETR
-from global_state import Global
 from target_tracker import TargetTracker
-#added below for server.py
-from server import start_server, publish_frame
 
-import paho.mqtt.client as mqtt
-from kinematics import PinholeCamera
-
-HFOV_DEG = 70.0   # placeholder: calibrate for your phone stream
-camera = None #this is new for testing mqtt
-
+# Model paths and detection settings
 BASE_DIR = Path(__file__).resolve().parent
-MODEL_PATH = BASE_DIR / "Arnavrfdetr_2.pth"
-HAND_MODEL_PATH = BASE_DIR / "hand_landmarker.task"
+MODEL_PATH = BASE_DIR / 'Arnavrfdetr_2.pth'
+HAND_MODEL_PATH = BASE_DIR / 'hand_landmarker.task'
 
 PERSON_CLASS_ID = 0
 DETECTION_THRESHOLD = 0.2
-
-ROI_W = 385
-ROI_H = 385
+ROI_W = ROI_H = 385
 MAX_MISSES = 5
 
-# Simulation: lock onto the best person detection with no hand gesture needed.
-# Set to False to use the real raised-hand gesture lock.
-SIM_AUTO_LOCK = True
-
-model = RFDETR.from_checkpoint(str(MODEL_PATH))
-
-BROKER = "broker.emqx.io"
+# MQTT settings for sending target coordinates to the gimbal
+BROKER = 'broker.emqx.io'
 PORT = 1883
-TOPIC = "gimbal/commands"
+TOPIC = 'gimbal/commands'
 
-
-def on_connect(client, userdata, flags, reason_code, properties):
-    if reason_code != 0:
-        print(f"Failed to connect, reason code: {reason_code}")
-
-
+# Load RF-DETR once instead of reloading it for every frame
+model = RFDETR.from_checkpoint(str(MODEL_PATH))
 client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-client.on_connect = on_connect
-
 client.connect(BROKER, PORT, keepalive=60)
 client.loop_start()
 
 
-#def send(center):
-    # Fire and forget: don't block the processing thread waiting for the broker
- #   client.publish(TOPIC, f"{center[0]},{center[1]}", qos=0)
-
-#this is for mqtt and inverse kinematics
 def send(center, width, height):
-    """center is in full-frame pixels. Publishes degrees of error to the gimbal."""
-    global camera
-    if camera is None or camera.cx != width / 2 or camera.cy != height / 2:
-        camera = PinholeCamera(width, height, HFOV_DEG)
+    if center[0] != width//2 and center[1] != height//2:
+        if center[0] < width//2 and center[1] < height//2:
+            client.publish(TOPIC, f'up,left', qos=1)
+            print(f"Move Gimbal Up Left: {center[0]},{center[1]}")
 
-    d_pan, d_tilt = camera.pixel_to_angles(*center)
-    client.publish(TOPIC, f"{d_pan:.3f},{d_tilt:.3f}", qos=0)
-    return d_pan, d_tilt
+        elif center[0] > width//2 and center[1] > height//2:
+            client.publish(TOPIC, f'down,right', qos=1)
+            print(f"Move Gimbal Down Right: {center[0]},{center[1]}")
 
+        elif center[0] < width//2 and center[1] > height//2:
+            client.publish(TOPIC, f'down,left', qos=1)
+            print(f"Move Gimbal Down Left: {center[0]},{center[1]}")
 
-def distance(a, b):
-    return math.hypot(a.x - b.x, a.y - b.y)
+        elif center[0] > width//2 and center[1] < height//2:
+            client.publish(TOPIC, f'up,right', qos=1)
+            print(f"Move Gimbal Up Right: {center[0]},{center[1]}")
 
-
-def is_open_raised_hand(landmarks):
-    fingers = [
-        (5, 6, 7, 8),
-        (9, 10, 11, 12),
-        (13, 14, 15, 16),
-        (17, 18, 19, 20),
-    ]
-
-    extended_count = 0
-
-    for mcp, pip, dip, tip in fingers:
-        if (
-            landmarks[tip].y
-            < landmarks[dip].y
-            < landmarks[pip].y
-            < landmarks[mcp].y
-        ):
-            extended_count += 1
-
-    thumb_extended = (
-        distance(landmarks[4], landmarks[17])
-        > distance(landmarks[2], landmarks[17])
-    )
-
-    return extended_count == 4 and thumb_extended
+    # # Send the target center without waiting for the MQTT acknowledgment
+    # info = client.publish(TOPIC, f'{center[0]},{center[1]}', qos=1)
+    # # info.wait_for_publish()
+    # print(f'Sent center point: {center[0]},{center[1]}')
 
 
-def get_palm_center(landmarks, width, height):
-    indices = [0, 5, 9, 13, 17]
+def is_open_raised_hand(lm):
+    # Check that all four fingers are extended upward
+    fingers = ((5, 6, 7, 8), (9, 10, 11, 12),
+               (13, 14, 15, 16), (17, 18, 19, 20))
+    extended = all(lm[t].y < lm[d].y < lm[p].y < lm[m].y
+                   for m, p, d, t in fingers)
 
-    x = sum(landmarks[i].x for i in indices) / len(indices)
-    y = sum(landmarks[i].y for i in indices) / len(indices)
+    # Check that the thumb is extended away from the palm
+    thumb = math.dist((lm[4].x, lm[4].y), (lm[17].x, lm[17].y)) > \
+            math.dist((lm[2].x, lm[2].y), (lm[17].x, lm[17].y))
+    return extended and thumb
 
-    return int(x * width), int(y * height)
+
+def get_palm_center(lm, width, height):
+    # Average the wrist and finger base positions to find the palm center
+    points = (0, 5, 9, 13, 17)
+    return (int(sum(lm[i].x for i in points) * width / 5),
+            int(sum(lm[i].y for i in points) * height / 5))
 
 
 def download_hand_model():
-    if HAND_MODEL_PATH.exists():
-        return
-
-    urllib.request.urlretrieve(
-        "https://storage.googleapis.com/mediapipe-models/"
-        "hand_landmarker/hand_landmarker/float16/1/"
-        "hand_landmarker.task",
-        str(HAND_MODEL_PATH)
-    )
+    # Only download the MediaPipe model if it isn't already saved
+    if not HAND_MODEL_PATH.exists():
+        urllib.request.urlretrieve(
+            'https://storage.googleapis.com/mediapipe-models/'
+            'hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+            str(HAND_MODEL_PATH)
+        )
 
 
-def make_roi(box, frame_width, frame_height):
+def make_roi(box, width, height):
+    # Center a fixed 385x385 ROI around the tracked person
     x1, y1, x2, y2 = box
 
-    # Center of detected bounding box
-    center_x = (x1 + x2) / 2
-    center_y = (y1 + y2) / 2
+    # Keep the ROI inside the camera frame
+    x = int(max(0, min((x1 + x2) / 2 - ROI_W / 2, width - ROI_W)))
+    y = int(max(0, min((y1 + y2) / 2 - ROI_H / 2, height - ROI_H)))
+    return x, y, ROI_W, ROI_H
 
-    # Fixed ROI dimensions
-    roi_width = ROI_W
-    roi_height = ROI_H
 
-    # Keep ROI within frame boundaries
-    roi_x = int(max(
-        0,
-        min(center_x - roi_width / 2, frame_width - roi_width)
-    ))
+def draw_detections(frame, detections):
+    # Draw green boxes around detected people before locking or while searching
+    for box, conf in zip(detections.xyxy, detections.confidence):
+        x1, y1, x2, y2 = map(int, box)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+        cv2.putText(frame, f'Person: {conf:.2f}',
+                    (x1, max(y1 - 10, 15)), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, (0, 255, 0), 2)
 
-    roi_y = int(max(
-        0,
-        min(center_y - roi_height / 2, frame_height - roi_height)
-    ))
 
-    return (roi_x, roi_y, roi_width, roi_height)
+def draw_target(frame, box, center):
+    # Highlight the locked person and show the center used for gimbal control
+    x1, y1, x2, y2 = map(int, box)
+    cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 255, 0), 3)
+    cv2.circle(frame, center, 7, (255, 0, 0), -1)
+    cv2.putText(frame, 'TARGET LOCKED', (x1, max(y1 - 30, 20)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
 
-AIM_Y_RATIO = 0.25
-
-def get_aim_point(box):
-    x1, y1, x2, y2 = box
-    return (
-        int((x1 + x2) / 2),
-        int(y1 + (y2 - y1) * AIM_Y_RATIO),
-    )
 
 def threadTarget(global_state):
-
+    # Set up the tracker and initial detection state
     tracker = TargetTracker()
     hands = None
     acquisition_finished = False
-
     target_lost = False
-
     roi = None
     misses = 0
-
     start_time = time.monotonic()
     last_timestamp = -1
 
     try:
-        # The hand model is only needed for the real gesture lock
-        if not SIM_AUTO_LOCK:
-            download_hand_model()
-
-            options = vision.HandLandmarkerOptions(
-                base_options=python.BaseOptions(
-                    model_asset_path=str(HAND_MODEL_PATH)
-                ),
+        # Initialize MediaPipe for detecting the initial raised hand
+        download_hand_model()
+        hands = vision.HandLandmarker.create_from_options(
+            vision.HandLandmarkerOptions(
+                base_options=python.BaseOptions(model_asset_path=str(HAND_MODEL_PATH)),
                 running_mode=vision.RunningMode.VIDEO,
                 num_hands=2,
                 min_hand_detection_confidence=0.5,
                 min_hand_presence_confidence=0.5,
                 min_tracking_confidence=0.5,
             )
+        )
 
-            hands = vision.HandLandmarker.create_from_options(options)
-
+        # Keep processing frames while the system is running or frames remain
         while global_state.running or not global_state.input_stack.empty():
             try:
-                frame_number, frame = global_state.input_stack.get(
-                    timeout=0.1
-                )
+                frame_number, frame = global_state.input_stack.get(timeout=0.1)
             except queue.Empty:
                 continue
 
+            # Drop older frames so inference works on the latest camera frame
+            try:
+                while True:
+                    frame_number, frame = global_state.input_stack.get_nowait()
+            except queue.Empty:
+                pass
+
             height, width = frame.shape[:2]
-            #added below for server.py
-            if global_state.reset_requested:
-                global_state.reset_requested = False
-                tracker.reset()
-                roi = None
-                misses = 0
-                target_lost = False
-                acquisition_finished = False
-                # Gesture mode only: the landmarker was closed after locking
-                if not SIM_AUTO_LOCK and hands is None:
-                    hands = vision.HandLandmarker.create_from_options(options)
-
-            if target_lost:
-                global_state.center_point = None
-
-                global_state.output_stack.put(
-                    (frame_number, frame)
-                )
-
-                continue
-
             center = None
 
+            # After locking, run detection only inside the current ROI
             if acquisition_finished and roi is not None:
                 rx, ry, rw, rh = roi
-
-                input_frame = frame[
-                    ry:ry + rh,
-                    rx:rx + rw
-                ]
-
-                offset_x = rx
-                offset_y = ry
-
+                input_frame = frame[ry:ry + rh, rx:rx + rw]
+                offset_x, offset_y = rx, ry
             else:
+                # Use the full frame before locking or when the target is lost
                 input_frame = frame
-                offset_x = 0
-                offset_y = 0
+                offset_x = offset_y = 0
 
-            detections = model.predict(
-                input_frame,
-                threshold=DETECTION_THRESHOLD
-            )
+            # Run RF-DETR and keep only person detections
+            detections = model.predict(input_frame, threshold=DETECTION_THRESHOLD)
+            detections = detections[detections.class_id == PERSON_CLASS_ID]
 
-            detections = detections[
-                detections.class_id == PERSON_CLASS_ID
-            ]
-            if offset_x != 0 or offset_y != 0:
+            # Convert ROI-relative boxes back to full-frame coordinates
+            if offset_x or offset_y:
                 detections.xyxy[:, [0, 2]] += offset_x
                 detections.xyxy[:, [1, 3]] += offset_y
 
-            if not acquisition_finished and SIM_AUTO_LOCK:
-                # Simulation mode: lock the most confident person, no gesture needed
-                if len(detections) > 0:
-                    best = int(detections.confidence.argmax())
-                    x1, y1, x2, y2 = detections.xyxy[best]
-                    fake_hand_point = (
-                        int((x1 + x2) / 2),
-                        int((y1 + y2) / 2),
-                    )
+            if not acquisition_finished:
+                # MediaPipe needs timestamps that increase with every frame
+                timestamp = max(int((time.monotonic() - start_time) * 1000),
+                                last_timestamp + 1)
+                last_timestamp = timestamp
 
-                    center = tracker.lock_target(
-                        detections,
-                        fake_hand_point
-                    )
-
-                    if center is not None:
-                        roi = make_roi(
-                            tracker.target_box,
-                            width,
-                            height
-                        )
-                        acquisition_finished = True
-                        misses = 0
-                        print("[PROCESSING] SIM auto-lock.")
-
-            elif not acquisition_finished:
-                mp_image = mp.Image(
-                    image_format=mp.ImageFormat.SRGB,
-                    data=frame
+                # Look for an open hand to identify which person to follow
+                result = hands.detect_for_video(
+                    mp.Image(image_format=mp.ImageFormat.SRGB, data=frame),
+                    timestamp
                 )
 
-                timestamp_ms = int(
-                    (time.monotonic() - start_time) * 1000
-                )
-                timestamp_ms = max(
-                    timestamp_ms,
-                    last_timestamp + 1
-                )
-                last_timestamp = timestamp_ms
-
-                results = hands.detect_for_video(
-                    mp_image,
-                    timestamp_ms
-                )
-
-                for landmarks in results.hand_landmarks:
-                    if not is_open_raised_hand(landmarks):
-                        continue
-
-                    hand_point = get_palm_center(
-                        landmarks, width, height
-                    )
-
-                    center = tracker.lock_target(
-                        detections,
-                        hand_point
-                    )
-
-                    if center is not None:
-                        roi = make_roi(
-                            tracker.target_box,
-                            width,
-                            height
+                for landmarks in result.hand_landmarks:
+                    if is_open_raised_hand(landmarks):
+                        center = tracker.lock_target(
+                            detections, get_palm_center(landmarks, width, height)
                         )
 
-                        acquisition_finished = True
+                        if center is not None:
+                            # Lock the person and start tracking inside the ROI
+                            acquisition_finished = True
+                            roi = make_roi(tracker.target_box, width, height)
 
-                        hands.close()
-                        hands = None
-
-                        print("[PROCESSING] Target locked. MediaPipe stopped.")
-                        break
+                            # Hand detection is no longer needed after locking
+                            hands.close()
+                            hands = None
+                            print('[PROCESSING] Target locked. MediaPipe stopped.')
+                            break
 
             elif tracker.target_box is not None:
+                # Match the current detections against the previous target
                 center = tracker.update(detections)
 
                 if center is not None:
-                    roi = make_roi(
-                        tracker.target_box,
-                        width,
-                        height
-                    )
-
+                    # Move the ROI to follow the updated target position
+                    roi = make_roi(tracker.target_box, width, height)
                     misses = 0
-
                 else:
+                    # Allow a few missed detections before declaring target loss
                     misses += 1
-
                     if misses >= MAX_MISSES:
-                        print("[PROCESSING] Target lost.")
-
+                        print('[PROCESSING] Target lost.')
+                        target_lost = True
                         roi = None
-                        tracker.reset()
-                        misses = 0
+                        tracker.reset()  # TargetTracker.reset preserves center_point.
 
-                    if SIM_AUTO_LOCK:
-                            # Go back to acquiring a new target
-                            acquisition_finished = False
-                    else:
-                            target_lost = True
+            elif target_lost:
+                # Search the full frame for a person near the last known center
+                center = tracker.relock_target(detections, tracker.center_point)
+
+                if center is not None:
+                    # Resume ROI tracking once the target has been found
+                    print('[PROCESSING] Target relocked.')
+                    target_lost = False
+                    misses = 0
+                    roi = make_roi(tracker.target_box, width, height)
             else:
                 target_lost = True
 
-            if center is not None and tracker.target_box is not None:
-                center = get_aim_point(tracker.target_box)
-
-            global_state.center_point = center
-            angles = None
             if center is not None:
-                angles = send(center, width, height)
-
-           # global_state.center_point = center
-            #if center is not None:
-             #   send(center)
-        
-            # ---- Drawing ----
-            if tracker.target_box is not None and center is not None:
-                x1, y1, x2, y2 = map(int, tracker.target_box)
-
-                cv2.rectangle(
-                    frame,
-                    (x1, y1),
-                    (x2, y2),
-                    (255, 255, 0),
-                    3
-                )
-
-                cv2.circle(
-                    frame,
-                    (int(center[0]), int(center[1])),
-                    7,
-                    (255, 0, 0),
-                    -1
-                )
-
-                cv2.putText(
-                    frame,
-                    "TARGET LOCKED",
-                    (x1, max(y1 - 30, 20)),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.7,
-                    (255, 255, 0),
-                    2
-                ) #adding below to test for inverse kinematics and mqtt
-                if angles is not None:
-                    cv2.putText(
-                        frame,
-                        f"pan {angles[0]:+.1f}  tilt {angles[1]:+.1f}",
-                        (x1, min(y2 + 25, height - 10)),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.7,
-                        (255, 255, 0),
-                        2
-                    )
+                # Share the center with the gimbal and draw the locked target
+                global_state.center_point = center
+                send(center, width, height)
+                draw_target(frame, tracker.target_box, center)
             else:
-                for box, conf in zip(
-                    detections.xyxy,
-                    detections.confidence
-                ):
-                    x1, y1, x2, y2 = map(int, box)
+                global_state.center_point = None
 
-                    cv2.rectangle(
-                        frame,
-                        (x1, y1),
-                        (x2, y2),
-                        (0, 255, 0),
-                        2
-                    )
+            # Show all person detections before locking or during reacquisition
+            if center is None and (not acquisition_finished or target_lost):
+                draw_detections(frame, detections)
 
-                    cv2.putText(
-                        frame,
-                        f"Person: {conf:.2f}",
-                        (x1, max(y1 - 10, 15)),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.5,
-                        (0, 255, 0),
-                        2
-                    )
-
+            # Draw the red ROI outline to show where inference is focused
             if roi is not None:
                 rx, ry, rw, rh = roi
+                cv2.rectangle(frame, (rx, ry), (rx + rw, ry + rh), (0, 0, 255), 1)
 
-                cv2.rectangle(
-                    frame,
-                    (rx, ry),
-                    (rx + rw, ry + rh),
-                    (0, 0, 255),
-                    1
-                )
-            publish_frame(frame)
-
+            # Send the annotated frame to the output thread
             global_state.output_stack.put((frame_number, frame))
-            global_state.data_stack.put((frame_number, detections))
 
     except Exception:
-        print("[PROCESSING] Thread crashed:")
+        # Report errors and stop the processing loop
+        print('[PROCESSING] Thread crashed:')
         traceback.print_exc()
         global_state.running = False
 
     finally:
+        # Release MediaPipe resources and clear the shared target center
         if hands is not None:
             hands.close()
-
         global_state.center_point = None
-        print("[PROCESSING] Thread exited.")
+        print('[PROCESSING] Thread exited.')
 
-
-#def start_process_thread(global_state):
- #   thread = threading.Thread(
-  #      target=threadTarget,
-   #     args=(global_state,),
-    #    daemon=False
-    #)
-
-    #thread.start()
-    #return thread
 
 def start_process_thread(global_state):
-    global_state.reset_requested = False
-    start_server(global_state, port=8000)
-
-    thread = threading.Thread(
-        target=threadTarget,
-        args=(global_state,),
-        daemon=False
-    )
+    # Run processing separately from camera capture and display
+    thread = threading.Thread(target=threadTarget, args=(global_state,), daemon=False)
     thread.start()
     return thread

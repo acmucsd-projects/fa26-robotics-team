@@ -1,5 +1,6 @@
 #VRML_SIM R2025b utf8
 
+IMPORTABLE EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/630f9a052402d29745aa358727faa3af8d42db7e/projects/humans/skin_animated_humans/protos/CharacterSkin.proto"
 EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/4fb192938257f4b5c1656e1aaa8a755c4570dd76/projects/objects/backgrounds/protos/TexturedBackground.proto"
 EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/4fb192938257f4b5c1656e1aaa8a755c4570dd76/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
 EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/4fb192938257f4b5c1656e1aaa8a755c4570dd76/projects/objects/floors/protos/RectangleArena.proto"
@@ -8,8 +9,8 @@ EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/4fb192938257f4
 WorldInfo {
 }
 Viewpoint {
-  orientation -0.1407965992710481 0.07325025172105766 0.9873250317177771 2.192577877593523
-  position 10.311769483573693 -9.731074639877836 4.99742732406862
+  orientation -0.14757810575509217 0.07352592272236831 0.986313662781553 2.228126005374938
+  position 9.33474347448371 -8.436143092980616 4.5008714394697265
 }
 TexturedBackground {
 }
@@ -40,7 +41,6 @@ Robot {
           }
           HingeJoint {
             jointParameters HingeJointParameters {
-              position 0.3
               axis 0 -1 0
             }
             device [
@@ -49,8 +49,8 @@ Robot {
               }
             ]
             endPoint Solid {
-              translation -0.04432803099920093 0 0.14330047336884086
-              rotation 0.9779121993942309 -0.14779643060971379 0.14779697349731402 1.5931335308889591
+              translation 0 0 0.14999999999999994
+              rotation 1 0 -1.962611968819879e-17 1.5708000000000004
               children [
                 Shape {
                   appearance PBRAppearance {
@@ -85,44 +85,65 @@ Robot {
   controller "gimbal_test"
 }
 Pedestrian {
-  hidden translation_2 0.019260256386829246 -5.551115123125783e-17 0.002000432457473278
-  hidden rotation_2 0 -1 0 0.10181818181765881
-  hidden translation_3 0.004400189936760092 5.551115123125783e-17 -0.0020874119731444513
-  hidden rotation_3 0 0.9999999999999999 0 0.04945454545429302
-  hidden translation_4 -0.018333515866040227 -5.551115123125783e-17 0.0012778316929419886
-  hidden rotation_4 0 -1 0 0.04945454545429302
-  hidden translation_5 -0.020469314690892353 1.6653345369377348e-16 2.528207705343455e-05
-  hidden rotation_5 0 1 0 0.10763636363580836
-  hidden translation_6 -0.004230900241047782 -1.1102230246251565e-16 0.0017636720191281097
-  hidden rotation_6 0 -0.9999999999999999 0 0.046545454545216955
-  hidden translation_7 -0.012935064501932811 -2.7755575615628914e-17 0.0009961436746562247
-  hidden rotation_7 0 -1 0 0.034909090908919
-  hidden translation_8 0.05817906796924704 5.551115123125783e-17 -0.013711909761006724
-  hidden rotation_8 0 1 0 0.1978181818171726
-  hidden translation_9 -0.18476483137973504 8.326672684688674e-17 -0.015320305790467947
-  hidden rotation_9 0 -1 0 0.2443636363623838
-  hidden translation_11 -0.02630082899106228 0 0.002344724964183753
-  hidden rotation_11 0 -1 0 0.08727272727228212
-  hidden translation_12 0.03973705966085833 -2.7755575615628914e-17 -0.0026118943963683305
-  hidden rotation_12 0 1 0 0.05236363636335831
-  hidden translation_14 0.009689593256493814 0 -0.00013498030806757821
-  hidden rotation_14 0 -1 0 0.026181818181665782
-  translation 2.926 0.7909999999999999 1.2892727272727273
-  rotation 0 0 1 1.5707963267948966
+  hidden translation_2 -0.03637151712466102 -1.1102230246251565e-16 0.001573507476937297
+  hidden rotation_2 0 1 0 0.19163636363688208
+  hidden translation_3 -0.026447527283548503 1.942890293094024e-16 0.007551681088896811
+  hidden rotation_3 0 -1 0 0.28018181818208
+  hidden translation_4 0.06736555101792563 5.551115123125783e-17 -0.012723784775985292
+  hidden rotation_4 0 1 0 0.18472727272752443
+  hidden translation_5 -0.0022115362136229787 2.7755575615628914e-16 -0.00010349768441494933
+  hidden rotation_5 0 1 0 0.011636363635826487
+  hidden translation_6 -0.04886567501695738 -5.551115123125783e-17 0.00808873435055471
+  hidden rotation_6 0 -1 0 0.5083636363634113
+  hidden translation_7 -0.11717818808435032 5.551115123125783e-17 -0.007547595671965057
+  hidden rotation_7 0 -1 0 0.3172727272725662
+  hidden translation_8 -0.23000619710549144 1.3877787807814457e-16 -0.0644206183438179
+  hidden rotation_8 0 -1 0 0.8112727272737503
+  hidden translation_9 0.6704767823055919 1.1102230246251565e-16 -0.4636348916441001
+  hidden rotation_9 0 1 0 1.1310909090922003
+  hidden translation_10 -0.0940322936949554 2.7755575615628914e-17 0.0036252050090044285
+  hidden rotation_10 0 -1 0 0.08054545454544634
+  hidden translation_11 0.22062098236369568 -1.1102230246251565e-16 -0.14612763876581938
+  hidden rotation_11 0 0.9999999999999999 0 0.90490909090953
+  hidden translation_12 -0.7590152422542621 -2.7755575615628914e-17 -0.5431203638859573
+  hidden rotation_12 0 -1 0 1.3210909090911915
+  hidden translation_13 0.3748845394887529 -2.7755575615628914e-17 -0.0936887348737645
+  hidden rotation_13 0 1 0 0.332181818181834
+  hidden translation_14 0.05319955610234497 0 0.002394507178469729
+  hidden rotation_14 0 -1 0 0.14399999999984908
+  translation 2.926 1.7990000000000392 1.3460000000000036
+  rotation 0 0 1 -1.5707963267948966
   controllerArgs [
     "--speed=1.0"
     "--trajectory=2.926 -0.233, 2.926 2.767"
   ]
-  rightLegAngle -0.7463636363636363
-  rightLowerLegAngle 1.5178181818181817
-  rightFootAngle 0.07
-  leftLegAngle -0.11490909090909109
-  leftLowerLegAngle 0.2901818181818184
-  rightArmAngle -0.2778181818181819
-  rightLowerArmAngle -0.1047272727272727
-  rightHandAngle 0.04145454545454548
-  leftArmAngle 0.290909090909091
-  leftLowerArmAngle -0.3587272727272728
-  leftHandAngle -0.11127272727272725
-  headAngle 0.12109090909090911
+  rightLegAngle 0.24581818181817652
+  rightLowerLegAngle 0.14436363636363242
+  rightFootAngle 0.40218181818183435
+  leftLegAngle -1.1240000000000145
+  leftLowerLegAngle 1.6656363636364038
+  leftFootAngle -0.08054545454544497
+  rightArmAngle -0.3738181818181693
+  rightLowerArmAngle -0.5665454545454667
+  rightHandAngle -0.24090909090909918
+  leftArmAngle 0.5843636363636323
+  leftLowerArmAngle -0.688363636363647
+  leftHandAngle 0.12290909090908826
+  headAngle 0.0032727272727242963
+}
+Robot {
+  controller "gimbal_test"
+  supervisor TRUE
+}
+DEF SKIN_NODE Robot {
+  translation 4 1.3256000000000085 0
+  rotation 0 0 1 -1.5707963267948966
+  children [
+    Skin {
+      name "human_skin"
+      modelUrl "file:///C:/Users/warna/Documents/GitHub/fa26-robotics-team/software/simulator/meshes/human.fbx"
+    }
+  ]
+  name "skin_holder"
+  controller "<none>"
 }
