@@ -30,7 +30,8 @@ ROI_W = ROI_H = 385
 MAX_OCCLUSION_S = 1.2
 FULL_FRAME_AFTER_S = 0.35
 MAX_VELOCITY_SAMPLE_GAP_S = 0.25
-REACQUIRE_RADIUS_PX = 100
+TRACK_MATCH_RADIUS_PX = 100
+REACQUIRE_RADIUS_PX = 300
 
 # Set these to the FOV of the camera stream used for detection.
 CAMERA_HORIZONTAL_FOV_DEG = 90.0  # Example value. Replace with your camera's FOV.
@@ -333,34 +334,25 @@ def threadTarget(global_state):
                 captured_at = time.monotonic()
 
             height, width = frame.shape[:2]
-            elapsed = 0.0 if motion is None else captured_at - motion.last_seen_at
+
+            searching = motion is not None and (
+                recovering or captured_at - motion.last_seen_at >= FULL_FRAME_AFTER_S
+            )
 
             history.prune(captured_at)
-            expired = motion is not None and elapsed >= MAX_OCCLUSION_S
-            # predicted_box = (motion.predict(captured_at, history, width, height)
-            #                  if motion is not None and recovering and not expired else None)
-
-            # predicted_box = (motion.predict(captured_at, history, width, height)
-            #                  if motion is not None and not expired else None)
-
 
             input_frame = frame
             rx = ry = 0
-            roi = None
             can_crop = width >= ROI_W and height >= ROI_H
-            if motion is not None and elapsed < FULL_FRAME_AFTER_S and can_crop:
-                # Visible tracking anchors the crop to the previous raw detection.
-                # crop_box = predicted_box if recovering else motion.last_box
-                # crop_box = predicted_box if motion is not None else motion.last_box
+            
+            rx, ry, rw, rh = 0, 0, width, height
 
-                # crop_box = (motion.predict_roi(captured_at, history, width, height)
-                #              if motion is not None and not expired else None)
-                crop_box = motion.last_box
-                if crop_box is not None:
-                    motion.last_roi = make_roi(crop_box, width, height)
-                    rx, ry, rw, rh = motion.last_roi
-                    input_frame = frame[ry:ry + rh, rx:rx + rw]
+            if motion is not None and not searching and can_crop:
+                rx, ry, rw, rh = make_roi(motion.last_box, width, height)
+            if motion is not None:
+                motion.last_roi = (rx, ry, rw, rh)
 
+            input_frame = frame[ry:ry + rh, rx:rx + rw]
             detections = model.predict(input_frame, threshold=DETECTION_THRESHOLD)
             detections = detections[detections.class_id == PERSON_CLASS_ID]
             if rx or ry:
@@ -368,19 +360,12 @@ def threadTarget(global_state):
                 detections.xyxy[:, [1, 3]] += ry
 
             detected_box = None
-            was_recovering = recovering
             if motion is not None:
-                # if recovering or expired:
-                if expired:
-                    # anchor = motion.last_box if predicted_box is None else predicted_box
-                    anchor = motion.last_box
-                    turn = history.displacement(motion.last_seen_at, captured_at)
-                    radius = 100 if expired else min(75, 40 + 20*elapsed + 4*np.linalg.norm(turn))
-                    detected_box = motion.select(detections.xyxy, anchor, radius, confirm=True)
-                else:
-                    detected_box = motion.select(detections.xyxy, motion.last_box,
-                                                 REACQUIRE_RADIUS_PX)
-                # recovering = detected_box is None
+                radius = REACQUIRE_RADIUS_PX if searching else TRACK_MATCH_RADIUS_PX
+                detected_box = motion.select(
+                    detections.xyxy, motion.last_box, radius, confirm=searching,
+                )
+                recovering = detected_box is None
             else:
                 if hands is None:
                     hands = open_hand_landmarker()
@@ -410,26 +395,15 @@ def threadTarget(global_state):
                         break
 
             if detected_box is not None:
-                motion.observe(detected_box, captured_at, history, width, height, recovered=was_recovering)
+                motion.observe(
+                    detected_box, captured_at, history, width, height, recovered=searching,
+                )
                 center = box_center(detected_box)
                 global_state.center_point = center
                 if len(packet) == 3:
                     settle_until = send_kin(client, center, width, height, captured_at, settle_until, history)
-                if can_crop:
-                    motion.last_roi = make_roi(detected_box, width, height)
             else:
                 global_state.center_point = None
-
-            # if detected_box is None and motion is not None:
-            #     if predicted_box is None and not was_recovering and not expired:
-            #         predicted_box = motion.predict(captured_at, history, width, height)
-            #     if predicted_box is not None:
-            #         x1, y1, x2, y2 = map(round, predicted_box)
-            #         cv2.rectangle(frame, (x1, y1), (x2, y2), (255, 0, 255), 2)
-            #         cv2.circle(frame, box_center(predicted_box), 5, (255, 0, 0), -1)
-            #         cv2.putText(frame, 'PREDICTED', (max(0, x1), max(15, y1 - 8)),
-            #                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
-            # else:
 
             draw_detections(frame, detections, detected_box)
 
