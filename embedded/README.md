@@ -75,7 +75,7 @@ servos. Run it once per board, and again if the IMU mount changes.
 **Expected run:**
 
 1. If the chip does not answer: `BMI160 init failed`, repeating every second.
-2. Otherwise a prompt repeats every 2 s until you type something in the serial
+2. Otherwise a prompt repeats every 2 s until u type something in the serial
    monitor and press Enter:
    `point +X up, then press enter`
 3. After Enter: `  measuring, keep it still...` (about 4 s), then `  done`.

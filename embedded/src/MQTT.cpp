@@ -1,20 +1,18 @@
+#include "MQTT.hpp"
 #include <PubSubClient.h>
 #include <WiFi.h>
-#include <motor.hpp>
+#include <String>
 
-// Wi-Fi (hotspot) credentials
-constexpr const char *userName = Username;
-constexpr const char *passWord = Password;
-
-// EMQX Public Broker settings
-constexpr const char *mqtt_server = "broker.emqx.io";
-constexpr int mqtt_port = 1883;
-constexpr const char *subscribe_topic = "gimbal/commands";
 WiFiClient espClient;
-PubSubClient client(espClient);
+PubSubClient client{espClient};
 float targetYaw = 0;
 float targetPitch = 0;
-bool newTarget = false;
+
+namespace {
+  // Wi-Fi (hotspot) credentials
+  constexpr const char *userName = Username;
+  constexpr const char *passWord = Password;
+}
 
 void callback(char *topic, byte *payload, unsigned int length) {
   String msg;
@@ -31,7 +29,6 @@ void callback(char *topic, byte *payload, unsigned int length) {
   }
   targetYaw = msg.substring(0, commaIdx).toFloat();
   targetPitch = msg.substring(commaIdx + 1).toFloat();
-  newTarget = true;
   Serial.printf("got %s -> yaw %.2f pitch %.2f\n", msg.c_str(), targetYaw, targetPitch);
 }
 
