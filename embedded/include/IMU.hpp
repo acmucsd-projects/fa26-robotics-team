@@ -1,47 +1,59 @@
+// Wrapper for the BMI160 IMU (accelerometer + gyroscope) over I2C.
+// Usage: Imu imu; imu.begin(); imu.calibrateGyro(); imu.read(r);
+
 #pragma once
+#include "Matrix.hpp"
 
-/* wrapper for the BMI160 IMU (accel + gyro) over I2C */
-/* usage: Imu imu(sda, scl); imu.begin(); imu.calibrateGyro(); imu.read(r); */
-
-#include "DFRobot_BMI160.h" /* reverts to DFRobot */
-#include "Vector.hpp"       /* Vec3 from the IMU branch, holds x y z together */
+#include "Vector.hpp"
 #include <Arduino.h>
+#include <DFRobot_BMI160.h>
+#include <cstddef>
+#include <cstdint>
 
+// I2C pins and address of the BMI160
+// CS --> 3V3
+// SA0 --> GND
+// VIN -->
+constexpr uint8_t IMU_SDA = 6;
+constexpr uint8_t IMU_SCL = 7;
+constexpr uint8_t IMU_ADDR = 0x68;
 
-/* accel = x y z in m/s^2, gyro = x y z in deg/s */
-/* switched from 6 floats to Vec3 so main.cpp can use r.accel.x */
-struct ImuReading {
-  Vec3<float> accel;
-  Vec3<float> gyro;
-};
+// Raw readings are 16-bit ticks (-32768..32767). These turn ticks into units.
+
+// Accel range is +-4g.
+constexpr float ACCEL_LSB_PER_G = 65536.0F / 8.0F;
+
+// Gyro range is +-2000 deg/s.
+constexpr float GYRO_LSB_PER_DPS = 65536.0F / 4000.0F;
 
 class Imu {
+  static bool writeReg(uint8_t reg, uint8_t value);
+
+  DFRobot_BMI160 bmi160_;
+
+  // All three are in raw ticks.
+  const Vec3f gyroBias_;
+  const Vec3f accelBias_;
+  const Vec3f accelScale_;
+  const Mat3f orientation_;
+
 public:
-  /* addr is 0x69 on our board, 0x68 if the SDO pin is pulled low */
-  /* accelOffset (raw counts) and accelScale come from the calibrate firmware */
-  /* (pio run -e calibrate), it prints a line to paste into main.cpp */
-  Imu(uint8_t sda, uint8_t scl, int8_t addr = 0x69, Vec3<float> accelOffset = 0,
-      Vec3<float> accelScale = 1);
+  // Gyro bias, acceleration bias, and acceleration scale in ticks from CalibrateIMU.cpp.
+  // pio run -e calibrate -t upload -t monitor prints a ready-made line.
+  Imu(Vec3f gyroBias = Vec3f{0.0F}, Vec3f accelBias = Vec3f{0.0F}, Vec3f accelScale = Vec3f{1.0F},
+      Mat3f orientation = Mat3f::identity());
 
-  /* starts I2C on our pins, sets accel to +-4g 100hz and gyro to 100hz */
+  // Starts I2C and sets accel to +-4g @ 100 Hz, gyro to +-2000 deg/s @ 100 Hz.
   bool begin();
-  /* board has to sit still, averages the gyro and saves it as the bias */
-  void calibrateGyro(int samples = 200);
-  /* used by calibrateGyro and the calibrate firmware */
-  void averageRaw(Vec3<float> &gyro, Vec3<float> &accel, int samples);
-  bool read(ImuReading &out);
 
-private:
-  /* the library has no setter for range and rate, so we write registers
-   * ourselves */
-  bool writeReg(uint8_t reg, uint8_t value);
-  bool readRaw(int16_t *d);
+  // Read raw ticks.
+  bool readRaw(Vec3f &rawGyro, Vec3f &rawAccel);
 
-  DFRobot_BMI160 bmi160;
-  uint8_t sda, scl;
-  int8_t addr;
-  /* all three are in raw counts, not real units */
-  Vec3<float> gyroBias = 0;
-  Vec3<float> accelOffset;
-  Vec3<float> accelScale;
+  // Averages raw ticks over many samples.
+  bool avgRaw(Vec3f &avgRawGyro, Vec3f &avgRawAccel, size_t samples = 500);
+
+  // Read calibrated, unit-converted data.
+  // accel x, y, z in m/s^2.
+  // gyro x (roll), y (pitch), z (yaw) in deg/s.
+  bool read(Vec3f &gyro, Vec3f &accel);
 };

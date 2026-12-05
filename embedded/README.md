@@ -1,7 +1,6 @@
 # embedded/
 
-ESP32-S3 firmware for the pan/tilt camera mount. The ESP32 drives two STS3215
-servos over UART (pan = ID 1, tilt = ID 2) and reads a BMI160 IMU over I2C.
+## Build
 
 > **Status:** the behavior below is what the code is written to do. It was
 > checked by reading the code and by syntax-checking it against stub libraries.
@@ -15,89 +14,41 @@ Run these from this folder (the one containing `platformio.ini`):
 ```
 pio run -e sim -t upload -t monitor             # servo test, fake offsets
 pio run -e sim_imu -t upload -t monitor         # servo test + IMU printout
-pio run -e calibrate_imu -t upload -t monitor   # accel calibration
+pio run -e calibrate_imu -t upload -t monitor   # IMU calibration
 pio run -t upload -t monitor                    # no -e: the default env (sim)
 ```
 
-Only one env can be on the board at a time; uploading another replaces it.
-In VS Code, click the env name in the bottom toolbar to switch.
+## Flash and open the serial monitor
 
-| Env | Purpose | Builds |
-|---|---|---|
-| `sim` | Test the servo path with made-up offsets, no IMU | `main`, `motor`, `fake_offset` |
-| `sim_imu` | Same as `sim`, plus read and print the IMU | the above + `IMU` |
-| `calibrate_imu` | One-time accelerometer calibration per board | `CalibrateIMU`, `IMU` |
-| `product` (not written yet) | Real MQTT offsets from the laptop | `main`, `motor`, `mqtt_offset` |
+```bash
+pio run -t upload -t monitor
+```
 
-Serial monitor is 115200 baud.
+## Calibrate the IMU
 
----
+Separate firmware, run once per board. Follow the prompts, then paste the printed `Imu imu(...)` line into `src/main.cpp`.
 
-## `sim`
+```bash
+pio run -e calibrate -t upload -t monitor
+```
 
-**Goal:** check the servos, limits and "offsets stopped" behavior without
-WiFi or the IMU.
-
-**Boot (several seconds, prints as it goes):**
-1. `Scanning bus`, then one `Found servo ID:N` line per servo that answers.
-   Expect exactly `Found servo ID:1` and `Found servo ID:2`.
-2. Servo 2 (tilt) is driven into one end stop, printing `servo2 <pos> <current>`
-   as the position steps down. It stops when the current reaches 7 or more.
-3. It returns to its start, then is driven into the other end stop, printing
-   `servo2 LOOP 2 <current>`.
-4. It moves to the midpoint and prints two numbers: `MIN1` then `MAX1`.
-   `MIN1` should be smaller than `MAX1` and the gap should look like the real
-   travel of the joint. The code does not check this, so look yourself.
-
-Servo 2 pushing into its end stops is expected. Servo 1 (pan) is not
-calibrated at boot.
-
-**Running:**
-- About 30 fake offsets per second. Pan follows a slow sweep (about 8 s per
-  cycle), tilt a slower one (about 13 s per cycle).
-- Each offset nudges the target rather than setting it, so motion is smooth
-  and may drift off center over time instead of swinging evenly around it.
-- Every 10 s the offsets stop for 2 s. The servos should hold still, then
-  resume. Nothing is printed for this.
-- The first offset sends tilt to a target based on 2048, so servo 2 may jump
-  from the calibrated midpoint at that moment.
-- No serial output after the boot lines.
-
-**Good:** both servos found, sensible `MIN1`/`MAX1`, smooth motion, a 2 s pause
-every 10 s, nothing hits a mechanical stop during the sweep.
-**Bad:** a servo missing from the scan (check ID and daisy chain), jerky motion,
-a stall against a stop. If a servo keeps pushing into a stop, cut the 12 V.
-
----
-
-## `sim_imu`
-
-**Goal:** everything in `sim`, plus compare what was commanded to what the
-IMU measures. It only observes. The IMU does not move the servos.
-
-**Boot, before the servos move:**
-- `Zeroing gyro, keep the head still...` (about 2 s). Keep the head still.
-- Then the same boot as `sim`.
-- If the IMU does not answer: `BMI160 init failed, running without IMU`, and
-  the rest runs like `sim`.
-
-**Running:** the servo behavior is the same as `sim`, and a line prints
-5 times a second:
+## Compilation database
 
 ```
 cmd tilt   1.2 pan  -3.4 | imu tilt   0.9 pan  -0.2 | a  0.10 -0.05  9.78 | g   0.01  -0.03   0.02 | fails 0
 ```
 
-| Field | Meaning |
-|---|---|
+| Field                 | Meaning                                       |
+| --------------------- | --------------------------------------------- |
 | `cmd tilt`, `cmd pan` | Commanded angle in degrees from 2048 (center) |
-| `imu tilt` | Filtered tilt in degrees (gyro + accel) |
-| `imu pan` | Gyro-only pan in degrees. It drifts slowly. |
-| `a x y z` | Accel in m/s² |
-| `g x y z` | Gyro in deg/s |
-| `fails` | Count of failed IMU reads |
+| `imu tilt`            | Filtered tilt in degrees (gyro + accel)       |
+| `imu pan`             | Gyro-only pan in degrees. It drifts slowly.   |
+| `a x y z`             | Accel in m/s²                                 |
+| `g x y z`             | Gyro in deg/s                                 |
+| `fails`               | Count of failed IMU reads                     |
 
 **What to expect:**
+
 - Still head: the accel magnitude is about 9.8 m/s², and the gyro is near 0
   (within a fraction of a deg/s).
 - Uncalibrated accel can be off by roughly 0.2 to 0.4 m/s². Run
@@ -122,6 +73,7 @@ SCL 7. An earlier version of `main.cpp` used 8 / 9.
 servos. Run it once per board, and again if the IMU mount changes.
 
 **Expected run:**
+
 1. If the chip does not answer: `BMI160 init failed`, repeating every second.
 2. Otherwise a prompt repeats every 2 s until you type something in the serial
    monitor and press Enter:
