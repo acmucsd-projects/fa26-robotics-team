@@ -1,22 +1,14 @@
+#include "ComplementaryFilter.hpp"
+#include "IMU.hpp"
 #include "MQTT.hpp"
 #include "Motor.hpp"
-#include "IMU.hpp"
 #include <Arduino.h>
 #include <SCServo.h>
-#include "ComplementaryFilter.hpp"
 extern SMS_STS st; // servo bus object from motor.cpp
 
 // NEW: servo limits, in degrees from centre (match motor.cpp's MovePos)
 constexpr float PAN_LIMIT_DEG = 90.0F;  // pan (yaw):   -90 to +90
 constexpr float TILT_LIMIT_DEG = 45.0F; // tilt (pitch): -45 to +45
-
-// NEW: where we want to look, in degrees (0 = straight ahead and level)
-float panTargetDeg = 0;
-float tiltTargetDeg = 0;
-
-// Where the servos report they are, in degrees (read with st.ReadPos)
-float panActualDeg = 0;
-float tiltActualDeg = 0;
 
 // PID that only trims the last few degrees. The servo does the big move itself;
 // the PID waits until it is close, then removes the small leftover error.
@@ -63,12 +55,12 @@ void setup() {
   motorsBegin();
 
   // Setup: calls the mqtt server and designated port in MQTT.cpp
-  setup_wifi();
-  client.setServer(mqtt_server, mqtt_port);
+  setupWifi();
+  client.setServer(MQTT_SERVER, MQTT_PORT);
   client.setCallback(callback);
 
   if (WiFi.status() != WL_CONNECTED) {
-    setup_wifi();
+    setupWifi();
   }
   if (!client.connected()) {
     reconnect();
@@ -83,7 +75,8 @@ constexpr float PAN_SIGN = 1.0F;
 PID tiltPid{0.3f, 0.5f, 0.0F};    // kp, ki, kd for servo-position feedback
 constexpr float TILT_SIGN = 1.0F; //  flip to -1 if tilt corrects the wrong way
 
-Imu imu{Vec3f{4.5263, 5.8273, -3.0253}, Vec3f{-7.7576, -510.4148, 91.7549}, Vec3f{1.0080, -1.0080, 0.9991}};
+Imu imu{Vec3f{4.5263, 5.8273, -3.0253}, Vec3f{-7.7576, -510.4148, 91.7549},
+        Vec3f{1.0080, -1.0080, 0.9991}};
 ComplementaryFilter filter;
 
 void loop() {

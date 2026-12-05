@@ -1,7 +1,5 @@
 #pragma once
-#include <math.h>
 #include "Vector.hpp"
-#include <numbers>
 
 // Complementary filter: blends gyro, accel, encoder's angle for angles
 struct ComplementaryFilter {

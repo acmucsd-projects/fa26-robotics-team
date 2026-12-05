@@ -1,7 +1,6 @@
 #include "MQTT.hpp"
 #include <PubSubClient.h>
-#include <WiFi.h>
-#include <String>
+#include <string>
 
 WiFiClient espClient;
 PubSubClient client{espClient};
@@ -9,10 +8,10 @@ float targetYaw = 0;
 float targetPitch = 0;
 
 namespace {
-  // Wi-Fi (hotspot) credentials
-  constexpr const char *userName = Username;
-  constexpr const char *passWord = Password;
-}
+// Wi-Fi (hotspot) credentials
+constexpr const char *userName = Username;
+constexpr const char *passWord = Password;
+} // namespace
 
 void callback(char *topic, byte *payload, unsigned int length) {
   String msg;
@@ -33,7 +32,7 @@ void callback(char *topic, byte *payload, unsigned int length) {
 }
 
 // Wifi Setup
-void setup_wifi() {
+void setupWifi() {
   Serial.print("connecting it brochacho");
 
   WiFi.disconnect(true);
@@ -58,7 +57,7 @@ void reconnect() {
 
     if (client.connect(clientId.c_str())) {
       Serial.println("connected");
-      client.subscribe(subscribe_topic);
+      client.subscribe(SUBS_TOPIC);
     } else {
       Serial.print("failed, rc=");
       Serial.print(client.state());
