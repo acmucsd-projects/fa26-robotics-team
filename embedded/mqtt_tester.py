@@ -6,8 +6,8 @@ import paho.mqtt.client as mqtt
 
 BROKER = "broker.emqx.io"
 TOPIC = "gimbal/commands"
-PAN_LIMIT = 90
-TILT_LIMIT = 45
+YAW_LIMIT = 90
+PITCH_LIMIT = 45
 
 BG = "#1e1f22"
 CARD = "#2b2d31"
@@ -19,12 +19,12 @@ GREEN = "#3fb950"
 ORANGE = "#d29922"
 RED = "#f85149"
 BLUE = "#58a6ff"
-HINT = "type pan,tilt and press Enter"
+HINT = "type yaw,pitch and press Enter"
 
 inbox = queue.Queue()
 waiting = []
-pan_now = 0.0
-tilt_now = 0.0
+yaw_now = 0.0
+pitch_now = 0.0
 count = 0
 
 
@@ -81,7 +81,7 @@ def send(text):
 def send_typed(event=None):
     text = entry.get().strip()
     if parse(text) is None:
-        hint.config(text="needs pan,tilt like 90,30", foreground=RED)
+        hint.config(text="needs yaw,pitch like 90,30", foreground=RED)
         return
     hint.config(text=HINT, foreground=MUTED)
     send(text)
@@ -99,7 +99,7 @@ def clear():
 
 
 def received(text):
-    global pan_now, tilt_now
+    global yaw_now, pitch_now
     row = None
     for item in waiting:
         if item[1] == text:
@@ -113,17 +113,21 @@ def received(text):
         table.set(row, "status", "bad")
         table.item(row, tags=("bad",))
         return
-    pan_to = max(-PAN_LIMIT, min(PAN_LIMIT, target[0]))
-    tilt_to = max(-TILT_LIMIT, min(TILT_LIMIT, target[1]))
-    table.set(row, "path", "%.1f, %.1f  →  %.1f, %.1f" % (pan_now, tilt_now, pan_to, tilt_to))
-    table.set(row, "move", "%+.1f, %+.1f" % (pan_to - pan_now, tilt_to - tilt_now))
+    yaw_to = max(-YAW_LIMIT, min(YAW_LIMIT, target[0]))
+    pitch_to = max(-PITCH_LIMIT, min(PITCH_LIMIT, target[1]))
+    table.set(
+        row,
+        "path",
+        "%.1f, %.1f  →  %.1f, %.1f" % (yaw_now, pitch_now, yaw_to, pitch_to),
+    )
+    table.set(row, "move", "%+.1f, %+.1f" % (yaw_to - yaw_now, pitch_to - pitch_now))
     if table.set(row, "status") == "waiting":
         table.set(row, "status", "delivered")
         table.item(row, tags=("delivered",))
-    pan_now = pan_to
-    tilt_now = tilt_to
-    pan_value.config(text="%.1f°" % pan_now)
-    tilt_value.config(text="%.1f°" % tilt_now)
+    yaw_now = yaw_to
+    pitch_now = pitch_to
+    yaw_value.config(text="%.1f°" % yaw_now)
+    pitch_value.config(text="%.1f°" % pitch_now)
 
 
 def check_inbox():
@@ -151,22 +155,70 @@ style.configure("Card.TFrame", background=CARD)
 style.configure("TLabel", background=BG, foreground=TEXT, font=("Segoe UI", 10))
 style.configure("Muted.TLabel", foreground=MUTED)
 style.configure("Title.TLabel", font=("Segoe UI", 16, "bold"))
-style.configure("Caption.TLabel", background=CARD, foreground=MUTED, font=("Segoe UI", 9, "bold"))
+style.configure(
+    "Caption.TLabel", background=CARD, foreground=MUTED, font=("Segoe UI", 9, "bold")
+)
 style.configure("Big.TLabel", background=CARD, font=("Consolas", 26, "bold"))
-style.configure("TButton", background=CARD, foreground=TEXT, borderwidth=0, focuscolor=CARD, padding=(16, 8), font=("Segoe UI", 10))
+style.configure(
+    "TButton",
+    background=CARD,
+    foreground=TEXT,
+    borderwidth=0,
+    focuscolor=CARD,
+    padding=(16, 8),
+    font=("Segoe UI", 10),
+)
 style.map("TButton", background=[("active", HOVER)])
-style.configure("Accent.TButton", background=ACCENT, foreground="white", focuscolor=ACCENT, font=("Segoe UI", 10, "bold"))
+style.configure(
+    "Accent.TButton",
+    background=ACCENT,
+    foreground="white",
+    focuscolor=ACCENT,
+    font=("Segoe UI", 10, "bold"),
+)
 style.map("Accent.TButton", background=[("active", "#3b76e0")])
-style.configure("TEntry", fieldbackground=CARD, foreground=TEXT, insertcolor=TEXT, bordercolor=CARD, lightcolor=CARD, darkcolor=CARD, padding=8)
+style.configure(
+    "TEntry",
+    fieldbackground=CARD,
+    foreground=TEXT,
+    insertcolor=TEXT,
+    bordercolor=CARD,
+    lightcolor=CARD,
+    darkcolor=CARD,
+    padding=8,
+)
 style.map("TEntry", bordercolor=[("focus", ACCENT)], lightcolor=[("focus", ACCENT)])
-style.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT, rowheight=28, borderwidth=0, font=("Consolas", 10))
+style.configure(
+    "Treeview",
+    background=CARD,
+    fieldbackground=CARD,
+    foreground=TEXT,
+    rowheight=28,
+    borderwidth=0,
+    font=("Consolas", 10),
+)
 style.map("Treeview", background=[("selected", HOVER)], foreground=[("selected", TEXT)])
-style.configure("Treeview.Heading", background=BG, foreground=MUTED, borderwidth=0, relief="flat", font=("Segoe UI", 9, "bold"))
+style.configure(
+    "Treeview.Heading",
+    background=BG,
+    foreground=MUTED,
+    borderwidth=0,
+    relief="flat",
+    font=("Segoe UI", 9, "bold"),
+)
 style.map("Treeview.Heading", background=[("active", BG)])
-style.configure("Vertical.TScrollbar", background=CARD, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED, lightcolor=CARD, darkcolor=CARD)
+style.configure(
+    "Vertical.TScrollbar",
+    background=CARD,
+    troughcolor=BG,
+    bordercolor=BG,
+    arrowcolor=MUTED,
+    lightcolor=CARD,
+    darkcolor=CARD,
+)
 
 page = ttk.Frame(root, padding=20)
-page.pack(fill="both", expand=True)
+page.pack(fill="both", exyawd=True)
 
 header = ttk.Frame(page)
 header.pack(fill="x")
@@ -177,12 +229,14 @@ ttk.Label(page, text=BROKER + "  /  " + TOPIC, style="Muted.TLabel").pack(anchor
 
 card = ttk.Frame(page, style="Card.TFrame", padding=(20, 14))
 card.pack(fill="x", pady=16)
-ttk.Label(card, text="PAN", style="Caption.TLabel").grid(row=0, column=0, sticky="w")
-ttk.Label(card, text="TILT", style="Caption.TLabel").grid(row=0, column=1, sticky="w", padx=(60, 0))
-pan_value = ttk.Label(card, text="0.0°", style="Big.TLabel")
-pan_value.grid(row=1, column=0, sticky="w")
-tilt_value = ttk.Label(card, text="0.0°", style="Big.TLabel")
-tilt_value.grid(row=1, column=1, sticky="w", padx=(60, 0))
+ttk.Label(card, text="YAW", style="Caption.TLabel").grid(row=0, column=0, sticky="w")
+ttk.Label(card, text="PITCH", style="Caption.TLabel").grid(
+    row=0, column=1, sticky="w", padx=(60, 0)
+)
+yaw_value = ttk.Label(card, text="0.0°", style="Big.TLabel")
+yaw_value.grid(row=1, column=0, sticky="w")
+pitch_value = ttk.Label(card, text="0.0°", style="Big.TLabel")
+pitch_value.grid(row=1, column=1, sticky="w", padx=(60, 0))
 
 sender = ttk.Frame(page)
 sender.pack(fill="x")
@@ -190,7 +244,9 @@ entry = ttk.Entry(sender, width=18, font=("Consolas", 13))
 entry.pack(side="left")
 entry.bind("<Return>", send_typed)
 entry.focus()
-ttk.Button(sender, text="Send", style="Accent.TButton", command=send_typed).pack(side="left", padx=(8, 0))
+ttk.Button(sender, text="Send", style="Accent.TButton", command=send_typed).pack(
+    side="left", padx=(8, 0)
+)
 ttk.Button(sender, text="Clear", command=clear).pack(side="right")
 ttk.Button(sender, text="Flood ×200", command=flood).pack(side="right", padx=8)
 hint = ttk.Label(page, text=HINT, style="Muted.TLabel")
@@ -213,7 +269,7 @@ table.tag_configure("bad", foreground=RED)
 scroll = ttk.Scrollbar(page, command=table.yview)
 table.config(yscrollcommand=scroll.set)
 scroll.pack(side="right", fill="y")
-table.pack(fill="both", expand=True)
+table.pack(fill="both", exyawd=True)
 
 check_inbox()
 root.mainloop()

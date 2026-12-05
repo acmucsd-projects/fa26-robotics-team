@@ -1,5 +1,5 @@
 #pragma once
-#include "Array.hpp"
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <concepts>
@@ -10,7 +10,7 @@
 template <typename T, size_t N>
   requires std::is_arithmetic_v<T> && (N > 0)
 class Vec {
-  Array<T, N> data_;
+  std::array<T, N> data_;
 
 public:
   constexpr Vec() noexcept = default;

@@ -1,9 +1,6 @@
-// Wrapper for the BMI160 IMU (accelerometer + gyroscope) over I2C.
-// Usage: Imu imu; imu.begin(); imu.calibrateGyro(); imu.read(r);
-
 #pragma once
-#include "Matrix.hpp"
 
+#include "Matrix.hpp"
 #include "Vector.hpp"
 #include <Arduino.h>
 #include <DFRobot_BMI160.h>
@@ -27,7 +24,7 @@ constexpr float ACCEL_LSB_PER_G = 65536.0F / 8.0F;
 constexpr float GYRO_LSB_PER_DPS = 65536.0F / 4000.0F;
 
 class Imu {
-  static bool writeReg(uint8_t reg, uint8_t value);
+  static bool writeReg(uint8_t reg, uint8_t value) noexcept;
 
   DFRobot_BMI160 bmi160_;
 
@@ -41,19 +38,19 @@ public:
   // Gyro bias, acceleration bias, and acceleration scale in ticks from CalibrateIMU.cpp.
   // pio run -e calibrate -t upload -t monitor prints a ready-made line.
   Imu(Vec3f gyroBias = Vec3f{0.0F}, Vec3f accelBias = Vec3f{0.0F}, Vec3f accelScale = Vec3f{1.0F},
-      Mat3f orientation = Mat3f::identity());
+      Mat3f orientation = Mat3f::identity()) noexcept;
 
   // Starts I2C and sets accel to +-4g @ 100 Hz, gyro to +-2000 deg/s @ 100 Hz.
-  bool begin();
+  bool begin() noexcept;
 
   // Read raw ticks.
-  bool readRaw(Vec3f &rawGyro, Vec3f &rawAccel);
+  bool readRaw(Vec3f &rawGyro, Vec3f &rawAccel) noexcept;
 
   // Averages raw ticks over many samples.
-  bool avgRaw(Vec3f &avgRawGyro, Vec3f &avgRawAccel, size_t samples = 500);
+  bool avgRaw(Vec3f &avgRawGyro, Vec3f &avgRawAccel, size_t samples = 500) noexcept;
 
   // Read calibrated, unit-converted data.
   // accel x, y, z in m/s^2.
   // gyro x (roll), y (pitch), z (yaw) in deg/s.
-  bool read(Vec3f &gyro, Vec3f &accel);
+  bool read(Vec3f &gyro, Vec3f &accel) noexcept;
 };

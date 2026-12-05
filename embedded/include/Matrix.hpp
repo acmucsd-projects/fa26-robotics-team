@@ -1,6 +1,6 @@
 #pragma once
-#include "Array.hpp"
 #include "Vector.hpp"
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <concepts>
@@ -13,7 +13,7 @@ template <typename T, size_t R, size_t C>
   requires std::is_arithmetic_v<T> && (R > 0) && (C > 0)
 class Mat {
   // Row-major storage: rows_[r][c]
-  Array<Vec<T, C>, R> rows_;
+  std::array<Vec<T, C>, R> rows_;
 
 public:
   // Default constructs to Identity when square (R == C), Zero otherwise
@@ -44,7 +44,7 @@ public:
   template <typename... Elems>
     requires(sizeof...(Elems) == R * C) && (R * C > 1) && (std::convertible_to<Elems, T> && ...)
   constexpr Mat(Elems... elems) noexcept {
-    const Array<T, R * C> flat{static_cast<T>(elems)...};
+    const std::array<T, R * C> flat{static_cast<T>(elems)...};
     for (size_t r{}; r < R; ++r) {
       for (size_t c{}; c < C; ++c) {
         rows_[r][c] = flat[(r * C) + c];

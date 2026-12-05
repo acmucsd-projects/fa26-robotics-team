@@ -1,17 +1,17 @@
 #include "IMU.hpp"
-#include "Array.hpp"
 #include "Matrix.hpp"
 #include "Vector.hpp"
 #include <Arduino.h>
 #include <Wire.h>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
-Imu::Imu(Vec3f gyroBias, Vec3f accelBias, Vec3f accelScale, Mat3f orientation)
+Imu::Imu(Vec3f gyroBias, Vec3f accelBias, Vec3f accelScale, Mat3f orientation) noexcept
     : gyroBias_(gyroBias), accelBias_(accelBias), accelScale_(accelScale),
       orientation_(orientation) {}
 
-bool Imu::begin() {
+bool Imu::begin() noexcept {
   Wire.end();
   Wire.begin(IMU_SDA, IMU_SCL);
 
@@ -26,7 +26,7 @@ bool Imu::begin() {
          writeReg(BMI160_GYRO_RANGE_ADDR, BMI160_GYRO_RANGE_2000_DPS);
 }
 
-bool Imu::avgRaw(Vec3f &avgRawGyro, Vec3f &avgRawAccel, size_t samples) {
+bool Imu::avgRaw(Vec3f &avgRawGyro, Vec3f &avgRawAccel, size_t samples) noexcept {
   Vec3f sumGyro;
   Vec3f sumAccel;
 
@@ -46,8 +46,8 @@ bool Imu::avgRaw(Vec3f &avgRawGyro, Vec3f &avgRawAccel, size_t samples) {
 }
 
 // Each value is 2 bytes, low byte first. Result: gyro x y z, accel x y z (ticks)
-bool Imu::readRaw(Vec3f &rawGyro, Vec3f &rawAccel) {
-  Array<int16_t, 6> raw;
+bool Imu::readRaw(Vec3f &rawGyro, Vec3f &rawAccel) noexcept {
+  std::array<int16_t, 6> raw;
   if (bmi160_.getAccelGyroData(raw.data()) != 0) {
     return false;
   }
@@ -56,14 +56,14 @@ bool Imu::readRaw(Vec3f &rawGyro, Vec3f &rawAccel) {
   return true;
 }
 
-bool Imu::read(Vec3f &gyro, Vec3f &accel) {
+bool Imu::read(Vec3f &gyro, Vec3f &accel) noexcept {
   Vec3f rawGyro;
   Vec3f rawAccel;
   if (!readRaw(rawGyro, rawAccel)) {
     return false;
   }
 
-  // Accel: remove offset, fix sensitivity, then ticks -> m/s^2.
+  // Accel: remove bias, fix sensitivity, then ticks -> m/s^2.
   accel = (rawAccel - accelBias_) * accelScale_ * (9.80665F / ACCEL_LSB_PER_G);
 
   // Gyro: remove bias, then ticks -> deg/s.
@@ -73,7 +73,7 @@ bool Imu::read(Vec3f &gyro, Vec3f &accel) {
 }
 
 // Sends 2 bytes: which register, then the value. True if the chip answered.
-bool Imu::writeReg(uint8_t reg, uint8_t value) {
+bool Imu::writeReg(uint8_t reg, uint8_t value) noexcept {
   Wire.beginTransmission(IMU_ADDR);
   Wire.write(reg);
   Wire.write(value);

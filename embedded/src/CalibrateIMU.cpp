@@ -3,28 +3,33 @@
 // readings tell us each axis's offset (middle) and scale (stretch).
 // At the end it prints an initialization line to paste into Imu's constructor.
 
-#include "Array.hpp"
 #include "IMU.hpp"
 #include "Vector.hpp"
 #include <Arduino.h>
+#include <HardwareSerial.h>
+#include <array>
+#include <cstddef>
+#include <cstdio>
+#include <esp32-hal.h>
+
+namespace {
 
 Imu imu;
 
 // Repeats the prompt until something is typed in the serial monitor
-void waitForEnter(const char *prompt) {
+void waitForEnter(const char *prompt) noexcept {
   while (Serial.available()) {
     Serial.read();
   }
-
   while (!Serial.available()) {
     Serial.println(prompt);
-    delay(5000); // During calibration, it stops "Point _ up, hold still, then hit enter"
+    delay(5000); // During calibration, it stops "Point _ up, hold still, then hit enter from
                  // printing rapidly thousands of times
   }
 }
 
 // Waits for the user, hold still, then averages the accel while the board sits still
-bool measure(const char *prompt, Vec3f &gyro, Vec3f &accel) {
+bool measure(const char *prompt, Vec3f &gyro, Vec3f &accel) noexcept {
   waitForEnter(prompt);
   Serial.println("Measuring, hold still...");
   if (!imu.avgRaw(gyro, accel)) {
@@ -34,10 +39,7 @@ bool measure(const char *prompt, Vec3f &gyro, Vec3f &accel) {
   return true;
 }
 
-struct AxisStep {
-  const char *prompt;
-  Vec3f *out;
-};
+} // namespace
 
 void setup() {
   Serial.begin(115200);
@@ -50,10 +52,10 @@ void setup() {
 
   Vec3f gyroBias;
   Vec3f gyro;
-  const Array<char, 3> axes{'X', 'Y', 'Z'};
-  const Array<char, 2> signs{'+', '-'};
-  Array<Array<Vec3f, 3>, 2> samples{}; // [0 = +, 1 = -][0 = X, 1 = Y, 2 = Z]
-  Array<char, 43> prompt{};
+  const std::array<char, 3> axes{'X', 'Y', 'Z'};
+  const std::array<char, 2> signs{'+', '-'};
+  std::array<std::array<Vec3f, 3>, 2> samples{}; // [0 = +, 1 = -][0 = X, 1 = Y, 2 = Z]
+  std::array<char, 43> prompt;
 
   for (size_t axis{}; axis < axes.size(); ++axis) {
     for (size_t sign{}; sign < signs.size(); ++sign) {
