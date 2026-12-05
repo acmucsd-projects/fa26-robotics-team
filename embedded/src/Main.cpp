@@ -2,8 +2,16 @@
 #include "IMU.hpp"
 #include "MQTT.hpp"
 #include "Motor.hpp"
+#include "Vector.hpp"
 #include <Arduino.h>
+#include <HardwareSerial.h>
 #include <SCServo.h>
+#include <SMS_STS.h>
+#include <WiFi.h>
+#include <WiFiType.h>
+#include <cmath>
+#include <esp32-hal.h>
+
 extern SMS_STS st; // servo bus object from motor.cpp
 
 // NEW: servo limits, in degrees from centre (match motor.cpp's MovePos)
@@ -29,14 +37,16 @@ struct PID {
       reset();
       return 0;
     }
-    if (fabsf(error) < deadband)
+    if (fabsf(error) < deadband) {
       error = 0;
+    }
+
     float iLimit = ki > 0 ? maxCorr / ki : 0; // I alone can't exceed maxCorr
-    ierror = constrain(ierror + error * dt, -iLimit, iLimit);
+    ierror = constrain(ierror + (error * dt), -iLimit, iLimit);
     float dInput = first ? 0.0F : (input - lastInput) / dt; // D on the measurement, not the error
     first = false;
     lastInput = input;
-    float out = kp * error + ki * ierror - kd * dInput;
+    float out = (kp * error) + (ki * ierror) - (kd * dInput);
     return constrain(out, -maxCorr, maxCorr);
   }
 
@@ -67,22 +77,24 @@ void setup() {
   }
 }
 
+namespace {
 unsigned long last;
 unsigned long dt;
-PID panPid{0.1f, 0.0F, 0.0F}; // kp, ki, kd for servo-position feedback
+PID panPid{0.1F, 0.0F, 0.0F}; // kp, ki, kd for servo-position feedback
 constexpr float PAN_SIGN = 1.0F;
 
-PID tiltPid{0.3f, 0.5f, 0.0F};    // kp, ki, kd for servo-position feedback
+PID tiltPid{0.3F, 0.5F, 0.0F};    // kp, ki, kd for servo-position feedback
 constexpr float TILT_SIGN = 1.0F; //  flip to -1 if tilt corrects the wrong way
 
 Imu imu{Vec3f{4.5263, 5.8273, -3.0253}, Vec3f{-7.7576, -510.4148, 91.7549},
         Vec3f{1.0080, -1.0080, 0.9991}};
 ComplementaryFilter filter;
+} // namespace
 
 void loop() {
   // Loop frequency restriction
   unsigned long now{micros()};
-  if (now < last + 150'000) {
+  if (now < last + 50'000) {
     return;
   }
   dt = now - last;
@@ -92,7 +104,7 @@ void loop() {
     reconnect();
   }
   client.loop();
-  while (espClient.available()) {
+  while (static_cast<bool>(espClient.available())) {
     client.loop();
   }
 
@@ -105,17 +117,13 @@ void loop() {
   if (panPos != -1 || tiltPos != 1) {
     return;
   }
-  float encoderPan{(panPos - 2048) * 90.0F / 1024.0F};
-  float encoderTilt{(tiltPos - 2437) * 45.0F / 512.0F};
-
-  float panCmdDeg{panPid.computePID(encoderPan, targetYaw, dt / 1e6f)};
-  MovePos(constrain(targetYaw + PAN_SIGN * panCmdDeg, -PAN_LIMIT_DEG, PAN_LIMIT_DEG), 0.0F);
-
-  // Print at most every 200 ms so serial doesn't slow the loop down.
-  //   static unsigned long lastPrint = 0;
-  //   if (millis() - lastPrint >= 200) {
-  //     lastPrint = millis();
-  //     Serial.printf("pan target %6.1f actual %6.1f   tilt target %6.1f actual %6.1f\n",
-  //                   panTargetDeg, panActualDeg, tiltTargetDeg, tiltActualDeg);
-  //   }
+  float encoderPan{static_cast<float>(panPos - 2048) * 90.0F / 1024.0F};
+  float encoderTilt{static_cast<float>(tiltPos - 2437) * 45.0F / 512.0F};
+  Vec3f gyro{};
+  Vec3f accel{};
+  imu.read(gyro, accel);
+  float dtInS{static_cast<float>(dt) / 1e6F};
+  filter.update(gyro, accel, encoderPan, encoderTilt, dtInS);
+  float panCmdDeg{panPid.computePID(encoderPan, targetYaw, dtInS)};
+  MovePos(constrain(targetYaw + (PAN_SIGN * panCmdDeg), -PAN_LIMIT_DEG, PAN_LIMIT_DEG), 0.0F);
 }
